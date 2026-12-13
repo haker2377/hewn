@@ -1000,6 +1000,7 @@ func _run() -> void:
 	_test_bake_optimize()
 	_test_sweep_corners_gaps()
 	_test_scatter_rotation_collision()
+	_test_merge_uvs()
 	_test_inner_faces()
 	_test_boolean_clean()
 
@@ -4472,6 +4473,59 @@ func _test_boolean_clean() -> void:
 	var pl := make(2)
 	check(pl.get_face_count() == 1, "a new plane: one face (%d)" % pl.get_face_count())
 	pl.free()
+
+
+# Ctrl+J must keep the same UV at every corner, including faces reversed by a reflection.
+func _test_merge_uvs() -> void:
+	var dst := make(1)
+	dst.position = Vector3(1.25, 2.3, -0.75)
+	for kind in ["translated", "scaled", "mirrored", "world", "anchored", "group A", "group B", "material"]:
+		var src := make(1)
+		src.position = dst.position if kind.begins_with("group") else Vector3(1.25, -0.45, -0.75)
+		if kind == "scaled" or kind == "mirrored":
+			src.rotation.y = 0.6
+			src.scale = Vector3(-1.5 if kind == "mirrored" else 1.5, 0.7, 2.0)
+			src.edit_uvs([], "rotate", [27.0])
+		elif kind == "world" or kind == "anchored":
+			src.set_world_uv_all(0.7)
+			if kind == "anchored":
+				src.uv_anchored = true
+				src.position.x += 0.35
+		elif kind.begins_with("group"):
+			var state := src.get_state()
+			var groups: PackedInt32Array = state["face_uv_groups"]
+			groups[0] = 1
+			groups[2 if kind == "group A" else 4] = 1
+			state["face_uv_groups"] = groups
+			src.set_state(state)
+		elif kind == "material":
+			var mat := StandardMaterial3D.new()
+			mat.uv1_scale = Vector3(1.7, 0.6, 1)
+			src.materials = [mat]
+			src.position.x += 4.25
+			src.set_world_uv_all(0.7)
+		var expected: Array[PackedVector2Array] = []
+		for f in dst.get_face_count():
+			expected.append(dst.get_face_uvs(f))
+		for f in src.get_face_count():
+			var uv := src.get_face_uvs(f)
+			if kind == "mirrored":
+				uv.reverse()
+			expected.append(uv)
+		var slots := dst.materials
+		var slot_count := slots.size()
+		dst.merge_from(src)
+		if kind == "material":
+			check(slots.size() == slot_count, "merge UV: material snapshot for undo unchanged")
+			check(dst.get_face_material(0) != dst.get_face_material(dst.get_face_count() - 1), "merge UV: default material kept separate")
+		var error := 0.0
+		for f in expected.size():
+			var actual := dst.get_face_uvs(f)
+			for i in expected[f].size():
+				error = maxf(error, actual[i].distance_to(expected[f][i]))
+		check(error < 0.0001, "merge UV: %s (max error %.6f)" % [kind, error])
+		src.free()
+	dst.free()
 
 
 func _test_inner_faces() -> void:

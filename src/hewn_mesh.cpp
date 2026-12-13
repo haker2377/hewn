@@ -4581,8 +4581,56 @@ void HewnMesh3D::center_pivot() {
 	set_pivot((mn + mx) * 0.5f);
 }
 
+// Match each corner to its original UV while the incoming faces still have
+// their own projection groups and material periods.
+static void rebase_merge_uvs(hewn::Mesh &part, const Transform3D &xf, const hewn::Mesh &src, const Transform3D &src_xf, bool flip) {
+	part.uv_period = src.uv_period;
+	std::vector<std::vector<Vector2>> before, projected;
+	hewn::compute_uvs(src, src_xf, before);
+	hewn::compute_uvs(part, xf, projected);
+	std::unordered_set<int> refit_groups;
+	for (size_t f = 0; f < part.faces.size(); f++) {
+		hewn::Face &face = part.faces[f];
+		if (face.manual_uv || face.size() < 3) {
+			continue;
+		}
+		auto &uv = before[f];
+		if (flip) {
+			std::reverse(uv.begin(), uv.end());
+		}
+		const auto &now = projected[f];
+		const Vector2 shift = uv[0] - now[0];
+		bool offset_only = true;
+		for (int i = 1; i < face.size(); i++) {
+			if ((now[i] + shift).distance_squared_to(uv[i]) > 1e-10f) {
+				offset_only = false;
+				break;
+			}
+		}
+		// Keep editable projection settings whenever only the offset changed.
+		if (offset_only) {
+			face.uvp.offset += shift;
+		} else if (face.uv_group > 0) {
+			refit_groups.insert(face.uv_group);
+		} else {
+			hewn::set_face_uvs(part, (int)f, xf, uv);
+		}
+	}
+	// Removing only part of a group would change the remaining projection.
+	if (!refit_groups.empty()) {
+		for (size_t f = 0; f < part.faces.size(); f++) {
+			hewn::Face &face = part.faces[f];
+			if (!face.manual_uv && refit_groups.count(face.uv_group)) {
+				face.uv_group = 0;
+				hewn::set_face_uvs(part, (int)f, xf, before[f]);
+			}
+		}
+	}
+}
+
 void HewnMesh3D::merge_from(HewnMesh3D *p_other) {
 	ERR_FAIL_NULL(p_other);
+	ERR_FAIL_COND(p_other == this);
 	Transform3D rel;
 	if (is_inside_tree() && p_other->is_inside_tree()) {
 		rel = get_global_transform().affine_inverse() * p_other->get_global_transform();
@@ -4590,6 +4638,22 @@ void HewnMesh3D::merge_from(HewnMesh3D *p_other) {
 		rel = get_transform().affine_inverse() * p_other->get_transform();
 	}
 	const hewn::Mesh &src = p_other->get_data();
+	hewn::Mesh part;
+	hewn::ops::append(part, src, rel, 0);
+	rebase_merge_uvs(part, uv_transform(), src, p_other->uv_transform(), rel.basis.determinant() < 0.0f);
+
+	// Undo retains the old array. Reserve any implicit default slots before
+	// adding materials, or an incoming texture can replace the original one.
+	materials = materials.duplicate();
+	std::unordered_set<int> used;
+	for (const hewn::Face &face : data.faces) {
+		if (face.uv_group > 0) {
+			used.insert(face.uv_group);
+		}
+		if (face.material >= materials.size()) {
+			materials.resize(face.material + 1);
+		}
+	}
 	std::vector<int> slot_map;
 	int max_slot = 0;
 	for (const hewn::Face &f : src.faces) {
@@ -4600,25 +4664,32 @@ void HewnMesh3D::merge_from(HewnMesh3D *p_other) {
 		if (i < p_other->materials.size()) {
 			m = p_other->materials[i];
 		}
-		if (m.is_null()) {
-			// Keep "default" slots pointing at an empty slot of ours.
-			int empty = -1;
-			for (int j = 0; j < materials.size(); j++) {
-				if (Ref<Material>(materials[j]).is_null()) {
-					empty = j;
-					break;
-				}
-			}
-			slot_map.push_back(empty >= 0 ? empty : (materials.size() == 0 ? 0 : add_material_slot(Ref<Material>())));
-		} else {
-			slot_map.push_back(add_material_slot(m));
-		}
+		slot_map.push_back(add_material_slot(m));
 	}
-	const size_t first = data.faces.size();
-	hewn::ops::append(data, src, rel, 0);
-	for (size_t f = first; f < data.faces.size(); f++) {
-		int &m = data.faces[f].material;
+
+	// Group IDs are local to an object. A collision would change the
+	// projection normal and bounds of faces already in the destination.
+	std::unordered_map<int, int> groups;
+	int next = 1;
+	const int base = (int)data.pos.size();
+	data.pos.insert(data.pos.end(), part.pos.begin(), part.pos.end());
+	for (hewn::Face &face : part.faces) {
+		for (int &v : face.v) {
+			v += base;
+		}
+		int &m = face.material;
 		m = (m >= 0 && m < (int)slot_map.size()) ? slot_map[m] : 0;
+		if (face.uv_group > 0) {
+			int &id = groups[face.uv_group];
+			if (!id) {
+				while (used.count(next)) {
+					next++;
+				}
+				id = next++;
+			}
+			face.uv_group = id;
+		}
+		data.faces.push_back(std::move(face));
 	}
 	commit();
 }
