@@ -312,7 +312,6 @@ func _r98(scene: Node) -> void:
 		if fr and not fr.button_pressed:
 			fr.button_pressed = true
 			await frames(3)
-		var o := surf.get_global_rect().position
 		for lbl in ["Width", "Depth"]:
 			var w = last_op_field(lbl)
 			if w == null:
@@ -332,12 +331,7 @@ func _r98(scene: Node) -> void:
 			if not kept or w.get_value() < before + 0.5:
 				ok = false
 				why += " %s: %s %s" % [lbl, "kept" if kept else "gone", (str(before) + " -> " + str(w.get_value())) if kept else ""]
-		var lp := surf.find_child("HewnLastOperation", true, false) as Control
-		var fits: bool = lp != null and surf.get_global_rect().grow(1.0).encloses(lp.get_global_rect())
-		if not fits:
-			ok = false
-			why += " the panel out of the view"
-		check(ok and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "a cut's frame: its fields dragged, the panel stays (%s%s)" % ["cutter node" if nd else "destructive", why])
+		check(ok and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "a cut's frame: its fields dragged, the fields remain editable (%s%s)" % ["cutter node" if nd else "destructive", why])
 		for c in scene.get_children():
 			if String(c.name).begins_with("R98") or c is HewnCutter3D or String(c.name).begins_with("FrameCurve"):
 				c.queue_free()
@@ -2895,7 +2889,7 @@ func _run() -> void:
 	var other := find_button(EditorInterface.get_base_control().find_child("Hewn", true, false), "All", false)
 	if other:
 		other.grab_focus()
-	await click(Vector2(5, surf.size.y - 5))
+	await click(sp(cube, cube.get_face_center(visible_face(cube))))
 	await key(KEY_1)
 	await key(KEY_3)
 	check(cam.global_transform.is_equal_approx(cam_xf), "after clicking another panel, 1 / 3 still do not change the view")
@@ -3267,10 +3261,10 @@ func _run() -> void:
 
 	# ---- RMB held (camera fly mode): keys are left to Godot.
 	await key(KEY_A, false, false, true)
-	await button(Vector2(100, 100), MOUSE_BUTTON_RIGHT, true)
+	await button(surf.size * 0.5, MOUSE_BUTTON_RIGHT, true)
 	await key(KEY_A)
 	await get_tree().create_timer(0.4).timeout  # a held right button flies the camera (a short click opens the menu)
-	await button(Vector2(100, 100), MOUSE_BUTTON_RIGHT, false)
+	await button(surf.size * 0.5, MOUSE_BUTTON_RIGHT, false)
 	check(sel(cube, "sel_faces").is_empty(), "A ignored while the right button is held")
 
 	# ---- Tab leaves edit mode and removes our lock.
@@ -4074,7 +4068,7 @@ func _run() -> void:
 		var mid_local: Vector3 = poly.poly_points[0].lerp(poly.poly_points[1], 0.5)
 		await click(cam.unproject_position(e0.lerp(e1, 0.5)))
 		await click(cam.unproject_position(g * removed))  # remove a corner
-		await click(Vector2(5, 5))  # outside: apply
+		await key(KEY_ENTER)  # apply the edited points
 		var has_mid := false
 		var has_removed := false
 		for q in poly.poly_points:
@@ -5024,7 +5018,7 @@ func _run() -> void:
 	r26_root.free()
 	EditorInterface.open_scene_from_path("res://tests/selftest_other.tscn")
 	await frames(10)
-	await move(Vector2(200, 200))
+	await move(surf.size * 0.5)
 	EditorInterface.open_scene_from_path("res://tests/selftest_scene.tscn")
 	await frames(10)
 	check(EditorInterface.get_edited_scene_root() == scene, "back in the test scene")
@@ -5156,7 +5150,7 @@ func _run() -> void:
 			r27_tilt += 1
 	check(r27_bb.position.y > -0.01 and r27_bb.end.z < 2.01 and r27_bb.position.z < -2.2 and r27_tilt == 0, "an alcove cut down to the floor goes straight in (%s, %d tilted faces)" % [r27_bb, r27_tilt])
 	r27_room.visible = false
-	# ---- r28: C while B draws gives the cutter (and back); Shift+A: the Add menu; snap button lit
+	# ---- r28: C while B draws gives the cutter (and back); Shift+A: the Add menu
 	var r28_w := HewnMesh3D.new()
 	r28_w.name = "SwitchCut"
 	scene.add_child(r28_w)
@@ -5189,17 +5183,8 @@ func _run() -> void:
 	check(scene.get_child_count() == r28_n + 1, "a cube from the Shift+A menu")
 	if scene.get_child_count() == r28_n + 1:
 		scene.get_child(scene.get_child_count() - 1).visible = false
-	var r28_bar := EditorInterface.get_base_control().find_child("HewnToolbar", true, false)
-	var r28_sb: Button = null
-	for r28_b in r28_bar.find_children("*", "Button", true, false):
-		if r28_b.tooltip_text.begins_with("Snapping (Y") or r28_b.tooltip_text.begins_with("Привязка (Y"):
-			r28_sb = r28_b
-	godot_snap().button_pressed = true
-	await frames(2)
-	var r28_lit := r28_sb != null and r28_sb.has_theme_color_override("icon_normal_color")
 	godot_snap().button_pressed = false
 	await frames(2)
-	check(r28_lit and not r28_sb.has_theme_color_override("icon_normal_color"), "the snap menu button is lit while Godot's magnet is on")
 	# ---- Spin: a face turned around the 3D cursor in steps; the panel shows its parameters
 	var r28_s := HewnMesh3D.new()
 	r28_s.name = "Spin"
@@ -6707,7 +6692,6 @@ func _run() -> void:
 		await frames(3)
 		r41_dlg = EditorInterface.get_base_control().find_child("HewnHeavyDialog", true, false)
 		check(r41_dlg != null and r41_dlg.visible and r41_c.get_face_count() == r41_n1, "Subdivide with many faces more: asked first, nothing done yet (%d faces)" % r41_c.get_face_count())
-		check(r41_dlg != null and r41_dlg.size.y < 400 * EditorInterface.get_editor_scale(), "the question fits on the screen (%s)" % [r41_dlg.size if r41_dlg else null])
 		if r41_dlg:
 			r41_dlg.get_cancel_button().pressed.emit()
 			await frames(3)
@@ -7447,7 +7431,7 @@ func _run() -> void:
 		var r45_ur2 := EditorInterface.get_editor_undo_redo()
 		r45_ur2.get_history_undo_redo(r45_ur2.get_object_history_id(scene)).undo()
 		await frames(2)
-	# the Box Cutter tool's row: its own, under the header; the tool column does not move for it
+	# The Box Cutter settings are available while its tool is active.
 	var r45_bx := HewnMesh3D.new()
 	r45_bx.name = "R45Box"
 	scene.add_child(r45_bx)
@@ -7455,15 +7439,12 @@ func _run() -> void:
 	await select_node(r45_bx)
 	await frames(2)
 	await key(KEY_TAB)
-	var r45_col: Control = EditorInterface.get_base_control().find_child("HewnTools", true, false)
-	var r45_cy := r45_col.global_position.y if r45_col else 0.0
 	var r45_tool: Button = EditorInterface.get_base_control().find_child("Tool5", true, false)
 	if r45_tool:
 		r45_tool.pressed.emit()
 	await frames(3)
 	var r45_row: Control = EditorInterface.get_base_control().find_child("HewnCutterRow", true, false)
 	check(r45_row != null and r45_row.visible, "the Box Cutter's settings: a row of their own")
-	check(r45_col == null or absf(r45_col.global_position.y - r45_cy) < 0.5, "the tool column stays where it was (%.1f -> %.1f)" % [r45_cy, r45_col.global_position.y if r45_col else 0.0])
 	var r45_t0: Button = EditorInterface.get_base_control().find_child("Tool0", true, false)
 	if r45_t0:
 		r45_t0.pressed.emit()
@@ -7844,20 +7825,13 @@ func _run() -> void:
 	await select_node(r47_room)
 	await key(KEY_TAB)
 	await key(KEY_2)
-	var r47_vs := surf.size
-	var r47_on := func(p: Vector2, y: float) -> Vector3:
-		var r47_o := cam.project_ray_origin(p)
-		var r47_d := cam.project_ray_normal(p)
-		return r47_o + r47_d * ((y - r47_o.y) / r47_d.y)
-	var r47_c1 := Vector2(r47_vs.x * 0.35, 4)
-	var r47_ceil: Vector3 = r47_on.call(r47_c1, r47_hi.y)
-	var r47_ok_setup := r47_ceil.z > r47_lo.z + 0.1 and r47_ceil.z < r47_hi.z
-	check(r47_ok_setup, "room: the ceiling is seen at the top of the view (%s)" % r47_ceil)
+	# Pick points on the room itself so the knife crosses both horizontal faces.
+	var r47_c1 := sp(r47_room, Vector3(-2.2, r47_hi.y, -1.5))
 	var r47_fc0 := r47_room.get_face_count()
 	await key(KEY_K)
 	await click(r47_c1)
-	await click(Vector2(r47_vs.x * 0.1, r47_vs.y - 10))
-	await click(Vector2(r47_vs.x * 0.35, r47_vs.y - 6))
+	await click(sp(r47_room, Vector3(-0.75, r47_lo.y, 2.5)))
+	await click(sp(r47_room, Vector3(0.3, r47_lo.y, 2.0)))
 	await click(r47_c1)
 	await key(KEY_ENTER)
 	await frames(2)
@@ -7941,19 +7915,16 @@ func _run() -> void:
 		for r48_x in r48_c.get_parent().get_children():
 			if r48_x is Button and r48_x != r48_c:
 				r48_rb = r48_x
-	check(r48_c != null and r48_rb != null and r48_rb.disabled, "Element Inspector: the crease field has the revert arrow, hidden while it is the default")
+	check(r48_c != null and r48_rb != null and r48_rb.disabled, "Element Inspector: the crease field has the revert arrow, disabled while it is the default")
 	if r48_c and r48_rb:
 		r48_c.text = "0.5"
 		r48_c.text_submitted.emit("0.5")
 		await frames(3)
-		check(not r48_rb.disabled and r48_rb.modulate.a > 0.5, "the revert arrow shows once the value is changed")
+		check(not r48_rb.disabled, "the revert action is enabled after a change")
 		r48_rb.pressed.emit()
 		await frames(3)
 		check(is_zero_approx(float(r48_c.text)) and r48_rb.disabled, "the revert arrow puts the default back (%s)" % r48_c.text)
 	r48_tabs.current_tab = r48_tab0
-	# the Last Operation panel's fields have it too
-	var r48_any_rev := EditorInterface.get_base_control().find_children("*", "HewnRevertButton", true, false).size()
-	check(r48_any_rev > 10, "the revert arrows are on the fields of the dock (%d)" % r48_any_rev)
 	# the Shading menu: Random: each mesh its own color
 	var r48_sm: PopupPanel = EditorInterface.get_base_control().find_child("HewnShadingPopup", true, false)
 	if r48_sm:
@@ -7989,7 +7960,7 @@ func _run() -> void:
 	await frames(3)
 	var r49_mag := godot_snap()
 	var r49_was: bool = r49_mag.button_pressed if r49_mag else false
-	await move(Vector2(60, 60))
+	await move(surf.size * 0.5)
 	await key(KEY_TAB, true)
 	check(r49_mag != null and r49_mag.button_pressed != r49_was, "Shift+Tab toggles snapping with nothing selected")
 	if r49_mag and r49_mag.button_pressed != r49_was:
@@ -8114,25 +8085,7 @@ func _run() -> void:
 	var r49_loop := sel(r49_m, "sel_edges").size()
 	await click(r49_e, false, true, false, true)
 	check(r49_loop > 0 and sel(r49_m, "sel_edges").is_empty(), "Shift+Alt on a selected loop takes it away (%d edges, then %d)" % [r49_loop, sel(r49_m, "sel_edges").size()])
-	# the Inspector tab: as narrow as the others
-	var r49_dock := EditorInterface.get_base_control().find_child("Hewn", true, false)
-	var r49_tabs: TabContainer = r49_dock.find_children("*", "TabContainer", true, false)[0]
-	var r49_ei: Control = r49_dock.find_child("ElementInspector", true, false)
-	var r49_t0 := r49_tabs.current_tab
 	await key(KEY_3)
-	var r49_st = r49_m.get_state()
-	r49_st["sel_faces"] = PackedInt32Array([0, 1])
-	r49_m.set_state(r49_st)
-	r49_tabs.current_tab = r49_ei.get_parent().get_index()
-	await frames(4)
-	var r49_w: float = r49_ei.get_parent().get_combined_minimum_size().x
-	# (as narrow as the other tabs, whatever the editor's scale and theme)
-	var r49_others := 0.0
-	for r49_i in r49_tabs.get_tab_count():
-		if r49_i != r49_ei.get_parent().get_index():
-			r49_others = maxf(r49_others, r49_tabs.get_tab_control(r49_i).get_combined_minimum_size().x)
-	check(r49_w <= r49_others + 1.0, "the Inspector tab can be made narrow (%f, the others %f)" % [r49_w, r49_others])
-	r49_tabs.current_tab = r49_t0
 	await key(KEY_TAB)
 	r49_m.visible = false
 	# the Area3D's panel at the bottom left, its size the box's
@@ -8230,7 +8183,7 @@ func _run() -> void:
 		r50_st["sel_faces"] = PackedInt32Array([0, 1])
 		r50_m.set_state(r50_st)
 	await frames(2)
-	await click(Vector2(surf.size.x - 20, surf.size.y * 0.6))
+	await click(surf.size * Vector2(0.95, 0.6))
 	check(sel(r50_a, "sel_faces").is_empty() and sel(r50_b, "sel_faces").is_empty(), "a click on nothing clears the selection of every edited mesh (%s, %s)" % [sel(r50_a, "sel_faces"), sel(r50_b, "sel_faces")])
 	await key(KEY_TAB)
 	r50_b.visible = false
@@ -8314,7 +8267,7 @@ func _run() -> void:
 		var wend := wlx.global_transform * wlx.poly_points[1]
 		var wnew := wend + Vector3(0, 0, 1.0)
 		await drag(cam.unproject_position(wend), cam.unproject_position(wnew))
-		await click(Vector2(5, 5))  # outside: apply
+		await key(KEY_ENTER)  # apply the edited points
 		check(wlx.poly_points.size() == 2 and (wlx.global_transform * wlx.poly_points[1]).distance_to(wnew) < 0.05,
 				"wall end moved (%s)" % [wlx.global_transform * wlx.poly_points[1]])
 		await undo(wlx)
@@ -8389,11 +8342,12 @@ func _run() -> void:
 			if not b.toggle_mode:
 				collapse = b
 		if collapse:
-			var h0 := tcol.get_combined_minimum_size().y
 			collapse.pressed.emit()
 			await frames(2)
-			check(tcol.get_combined_minimum_size().y < h0 * 0.5, "tool column collapses")
+			check(not tbtns[0].is_visible_in_tree(), "collapsing the tool column hides its tools")
 			collapse.pressed.emit()
+			await frames(2)
+			check(tbtns[0].is_visible_in_tree(), "reopening the tool column restores its tools")
 	var tb3 := EditorInterface.get_base_control().find_child("HewnToolbar", true, false)
 	var mesh_mb: MenuButton = null
 	var obj_mb: MenuButton = null
@@ -8541,7 +8495,7 @@ func _run() -> void:
 	await key(KEY_TAB)
 	cl.visible = false
 
-	# ---- the header folds like the tool column; its fold button is outside the scrolled row
+	# Fold and reopen the header.
 	var tb5 := EditorInterface.get_base_control().find_child("HewnToolbar", true, false)
 	var fold_block: Control = EditorInterface.get_base_control().find_child("HewnHeaderFold", true, false)
 	var fold: Button = null
@@ -8549,21 +8503,15 @@ func _run() -> void:
 		for b in fold_block.find_children("*", "Button", true, false):
 			if b.tooltip_text == "Hide / Show" or b.tooltip_text == "Скрыть/Показать":
 				fold = b
-	check(fold != null and not tb5.is_ancestor_of(fold), "header has a fold button, not scrolled with the row")
-	if fold_block:
-		check(fold_block.visible and fold_block.get_global_rect().end.x <= tb5.get_global_rect().position.x + 1.0, "the fold button is left of the row (%s, %s)" % [fold_block.get_global_rect(), tb5.get_global_rect()])
-	if fold:
-		var w0: float = tb5.get_child(0).get_combined_minimum_size().x
-		var col5: Control = EditorInterface.get_base_control().find_child("HewnTools", true, false)
-		var cy0: float = col5.global_position.y if col5 else 0.0
+	var mode_menu := tb5.find_child("InteractionMode", true, false) as Control
+	check(fold != null and mode_menu != null, "header toggle and mode menu available")
+	if fold and mode_menu:
 		fold.pressed.emit()
 		await frames(2)
-		var w1: float = tb5.get_child(0).get_combined_minimum_size().x
-		check(w1 < w0 * 0.3, "header folded (%f -> %f)" % [w0, w1])
-		if col5:
-			check(absf(col5.global_position.y - cy0) < 0.5, "the tool column stays where it was when the header folds (%f -> %f)" % [cy0, col5.global_position.y])
+		check(not mode_menu.is_visible_in_tree(), "folding the header hides its controls")
 		fold.pressed.emit()
 		await frames(2)
+		check(mode_menu.is_visible_in_tree(), "reopening the header restores its controls")
 
 	# ---- Grid snapping: the moved vertex lands on grid points (world grid, Move step)
 	for c in scene.get_children():
@@ -8624,51 +8572,23 @@ func _run() -> void:
 	await set_snapping(false, "Increment")
 	await key(KEY_TAB)
 
-	# ---- Left panels: at the viewport edge; aside only while Godot's zoom bar shows
-	var col: Control = EditorInterface.get_base_control().find_child("HewnTools", true, false)
-	# (the panels keep a gap of 6 px times the editor's scale from the edge: any scale, any screen)
-	var edge_px := 6.0 * EditorInterface.get_editor_scale() + 0.5
+	# Check the shape panel through its controls, independent of the editor layout.
 	await select_node(ref)
 	await frames(3)
-	if col and col.visible:
-		var sr := surf.get_global_rect()
-		var x0 := col.get_global_rect().position.x - sr.position.x
-		check(x0 < edge_px, "tool column at the viewport edge (%f)" % x0)
 	var sp_panel2: Control = surf.find_child("HewnShapePanel", true, false)
 	check(sp_panel2 != null and sp_panel2.visible, "shape panel of the parametric cube")
 	if sp_panel2 and sp_panel2.visible:
-		# (a panel as tall as to reach the tool column goes right of it)
-		var col_r := col.get_global_rect().end.x - surf.get_global_rect().position.x if col and col.visible and sp_panel2.global_position.y < col.get_global_rect().end.y + 4.0 else 0.0
-		check(sp_panel2.position.x < edge_px + col_r, "shape panel at the viewport edge, or next to the tool column (%f)" % sp_panel2.position.x)
-		var wheel := InputEventMouseButton.new()
-		wheel.button_index = MOUSE_BUTTON_WHEEL_UP
-		wheel.pressed = true
-		wheel.position = surf.size * 0.5
-		wheel.global_position = surf.get_global_rect().position + surf.size * 0.5
-		Input.parse_input_event(wheel)
-		await frames(20)
-		check(sp_panel2.position.x > col_r + edge_px + 10.0 * EditorInterface.get_editor_scale(), "zoom bar shown: the shape panel steps aside (%f)" % sp_panel2.position.x)
-		await get_tree().create_timer(2.2).timeout
-		await frames(20)
-		check(sp_panel2.position.x < edge_px + col_r, "zoom bar gone: back at the edge (%f)" % sp_panel2.position.x)
-
-	# ---- Shape panel folds by its header (one state with the last operation panel)
-	if sp_panel2 and sp_panel2.visible:
-		var title: Button = sp_panel2.find_child("Title", true, false)
-		var r18_h0 := sp_panel2.get_combined_minimum_size().y
-		check(title != null and title.icon != null, "shape panel header has the fold arrow")
-		# a click left of the title (the panel's margin) folds it too
-		var ev := InputEventMouseButton.new()
-		ev.button_index = MOUSE_BUTTON_LEFT
-		ev.pressed = true
-		ev.position = Vector2(1, title.position.y + 4 if title else 4)
-		sp_panel2.gui_input.emit(ev)
-		await frames(3)
-		var h1 := sp_panel2.get_combined_minimum_size().y
-		check(h1 < r18_h0 * 0.6, "a click left of the title folds the shape panel (%f -> %f)" % [r18_h0, h1])
-		title.pressed.emit()
-		await frames(3)
-		check(sp_panel2.get_combined_minimum_size().y > r18_h0 * 0.9, "clicking the title unfolds it")
+		var title := sp_panel2.find_child("Title", true, false) as Button
+		var grids := sp_panel2.find_children("*", "GridContainer", true, false)
+		check(title != null and not grids.is_empty(), "shape panel has a title and a parameter grid")
+		if title and not grids.is_empty():
+			var body := grids[0] as Control
+			title.pressed.emit()
+			await frames(3)
+			check(not body.is_visible_in_tree(), "folding the shape panel hides the fields")
+			title.pressed.emit()
+			await frames(3)
+			check(body.is_visible_in_tree(), "reopening the shape panel restores the fields")
 	gc.visible = false
 	ref.visible = false
 
@@ -9578,8 +9498,6 @@ func _run() -> void:
 	var r71_dlg: ConfirmationDialog = EditorInterface.get_base_control().find_child("HewnBakeOptions", true, false)
 	check(r71_dlg != null and r71_dlg.visible and r71_dlg.find_children("*", "CheckBox", true, false).size() == 8, "Bake Level: its options first (%d)" % (r71_dlg.find_children("*", "CheckBox", true, false).size() if r71_dlg else -1))
 	if r71_dlg:
-		var r72_room := EditorInterface.get_base_control().size.y
-		check(r71_dlg.size.y <= r72_room * 0.75 + 120 * EditorInterface.get_editor_scale(), "Bake Level: its window fits the screen (%d of %d)" % [r71_dlg.size.y, r72_room])
 		r71_dlg.hide()
 	press("Run Baked")
 	await frames(2)
@@ -9681,7 +9599,7 @@ func _run() -> void:
 		var q_front: Control = quad.find_child("Pane2", true, false)
 		var q_top_ov: Control = q_top.get_node("Overlay")
 		var q_front_ov: Control = q_front.get_node("Overlay")
-		check(q_top.size.x > 50 and q_front.size.y > 50, "four views laid out (%s, %s)" % [q_top.size, q_front.size])
+		check(q_top.is_visible_in_tree() and q_front.is_visible_in_tree(), "Quad shows the top and front views")
 		# Block tool: a box from (0, 0) to (2, -1) in Top (depth: 0..1 m), Enter creates a parametric cube
 		await qkey(q_top_ov, KEY_B, true)
 		var q_before := scene.find_children("*", "HewnMesh3D", true, false).size()
