@@ -441,6 +441,7 @@ void HewnDock::build_paint_bar(HBoxContainer *p_modes_block) {
 	paint_color2 = swatch("VertexColor2", Color(1, 1, 1), "Second color (X: swap)");
 	Button *rs = paint_icon_button(cb, icon("Reload"), "Black and white (D)", false);
 	rs->connect("pressed", callable_mp(this, &HewnDock::_on_paint_reset));
+	palette_button(cb, "VertexPalette");
 	// the channels painted (Ctrl+click: only that one / all again)
 	HBoxContainer *mk = block();
 	static const char *names[4] = { "R", "G", "B", "A" };

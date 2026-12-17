@@ -1013,7 +1013,29 @@ public:
 	std::vector<Control *> tp_row1_blocks, tp_blocks;
 	OptionButton *tp_into = nullptr; // Albedo / Detail Layer
 	OptionButton *tp_uv = nullptr; // UV1 / UV2
-	OptionButton *tp_size = nullptr; // a new texture's size
+	HewnDragField *tp_width = nullptr, *tp_height = nullptr;
+	Button *tp_grid = nullptr;
+
+	struct PaintPalette {
+		String name;
+		PackedColorArray colors;
+		PackedStringArray labels;
+	};
+	std::vector<PaintPalette> palettes;
+	int palette_index = 0;
+	PopupPanel *palette_popup = nullptr;
+	GridContainer *palette_grid = nullptr;
+	OptionButton *palette_list = nullptr;
+	LineEdit *palette_name = nullptr;
+	EditorFileDialog *palette_file = nullptr;
+	void palette_button(Container *p_row, const String &p_name);
+	void _palette_action(int p_action);
+	void _palette_select(int p_index);
+	void _palette_swatch(int p_index);
+	void _palette_remove(const Ref<InputEvent> &p_event, int p_index);
+	void _palette_rename(const String &p_name);
+	void _palette_save();
+	void _palette_path(const String &p_path);
 	CheckBox *tp_occlude = nullptr, *tp_backfaces = nullptr;
 	ColorPickerButton *tp_color = nullptr, *tp_color2 = nullptr;
 	HewnDragField *tp_radius_field = nullptr, *tp_strength_field = nullptr;
@@ -1105,6 +1127,7 @@ struct HwPaintTexture {
 };
 // a surface of the painted mesh: its triangles in the world, their texels, this view's clip coordinates
 struct HwPaintSurface {
+	mutable std::shared_ptr<hw_editor::TriBVH> tree;
 	int target = -1;
 	std::vector<Vector3> pos, nrm;
 	std::vector<Vector2> uv; // (in texels of its texture: the material's scale and offset in)
@@ -2506,6 +2529,7 @@ public:
 		TOOLCOL_WP_SUBTRACT,
 		TOOLCOL_WP_SMOOTH,
 		TOOLCOL_WP_SAMPLE,
+		TOOLCOL_TP_PENCIL,
 		TOOLCOL_COUNT,
 	};
 	bool tool_shown(int p_tool) const; // the tools of the mode (object / edit / vertex paint)
@@ -3066,7 +3090,7 @@ public:
 	// pressure / tilt / speed. Each stroke is one undo step (the changed tiles); the files are written on saving.
 	bool tpaint = false, tp_detached = false;
 	ObjectID tp_node;
-	int tp_tool = 0; // 0 draw, 1 erase, 2 blur, 3 fill, 4 eyedropper
+	int tp_tool = 0; // 0 draw, 1 erase, 2 blur, 3 fill, 4 eyedropper, 5 pencil
 	float tp_radius = 30.0f, tp_strength = 1.0f;
 	std::vector<HwPaintTexture> tp_tex;
 	std::vector<HwPaintSurface> tp_surf;
@@ -3106,11 +3130,18 @@ public:
 	bool enter_tpaint();
 	void exit_tpaint(bool p_reselect = true);
 	void tp_settings_changed();
-	bool _tp_prepare(bool p_setup);
+	bool _tp_prepare(bool p_setup, bool p_new = false);
+	RID tp_grid_instance;
+	std::vector<Ref<ShaderMaterial>> tp_grid_materials;
+	void _tp_grid_clear();
+	void _tp_grid_update(Camera3D *p_cam);
+	bool _tp_pixel(Camera3D *p_cam, const Vector2 &p_at, int &r_surface, Vector2 &r_cell) const;
+	void _tp_pencil(Camera3D *p_cam, const Vector2 &p_at);
+	uint64_t _tp_target_key(MeshInstance3D *p_mesh) const;
 	void _tp_view(Camera3D *p_cam);
 	bool _tp_screen(const Vector4 &p_clip, Vector2 &r_px) const;
-	void _tp_dab(Camera3D *p_cam, const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir);
-	void _tp_stroke_to(Camera3D *p_cam, const Vector2 &p_pos);
+	void _tp_dab(const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir);
+	void _tp_stroke_to(const Vector2 &p_pos);
 	void _tp_stroke_end();
 	void _tp_fill(Camera3D *p_cam, const Vector2 &p_pos);
 	bool _tp_pick(Camera3D *p_cam, const Vector2 &p_pos, bool p_second);

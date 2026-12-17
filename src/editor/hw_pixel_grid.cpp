@@ -1,0 +1,105 @@
+// Editor-only overlay. The depth test keeps the grid on the visible surface.
+#include "hw_editor.h"
+
+#include <godot_cpp/classes/base_material3d.hpp>
+#include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/shader.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/world3d.hpp>
+#include <godot_cpp/classes/viewport.hpp>
+
+using namespace godot;
+
+void HewnEditorPlugin::_tp_grid_clear() {
+	if (tp_grid_instance.is_valid()) {
+		RenderingServer::get_singleton()->free_rid(tp_grid_instance);
+		tp_grid_instance = RID();
+	}
+	tp_grid_materials.clear();
+}
+
+void HewnEditorPlugin::_tp_grid_update(Camera3D *p_cam) {
+	MeshInstance3D *mi = tp_mesh();
+	if (!mi || !mi->is_visible_in_tree() || !dock->tp_grid || !dock->tp_grid->is_pressed() ||
+			tp_surf.empty() || mi->get_mesh().is_null() || mi->get_world_3d().is_null()) {
+		_tp_grid_clear();
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!tp_grid_instance.is_valid()) {
+		Ref<Shader> shader;
+		shader.instantiate();
+		shader->set_code(R"(
+shader_type spatial;
+render_mode unshaded, depth_draw_never, shadows_disabled, fog_disabled;
+uniform bool uv2_layer;
+uniform vec2 scale_px;
+uniform vec2 offset_px;
+uniform bool highlight;
+uniform vec2 cell;
+uniform vec2 pointer_uv;
+varying float clip_w;
+
+void vertex() {
+	clip_w = (PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).w;
+}
+
+void fragment() {
+	vec2 pixel = (uv2_layer ? UV2 : UV) * scale_px + offset_px;
+	vec2 step_px = max(fwidth(pixel), vec2(0.000001));
+	vec2 edge = abs(fract(pixel + 0.5) - 0.5) / step_px;
+	// Fade each direction independently on distant or foreshortened surfaces.
+	vec2 grid = (1.0 - smoothstep(vec2(0.0), vec2(1.0), edge))
+			* (1.0 - smoothstep(vec2(0.14), vec2(0.30), step_px));
+	vec2 box = (abs(pixel - cell - 0.5) - 0.5) / step_px;
+	// Project the pointer onto this triangle's UV plane. On a different face
+	// with overlapping UVs the same cell can be far from the pointer.
+	vec2 delta = (pointer_uv - SCREEN_UV) / vec2(dFdx(SCREEN_UV.x), dFdy(SCREEN_UV.y));
+	vec3 plane = vec3(pixel - cell, 1.0) / clip_w;
+	vec3 at = plane + dFdx(plane) * delta.x + dFdy(plane) * delta.y;
+	bool hovered = highlight && at.z > 0.0 && all(lessThanEqual(abs(at.xy / at.z - 0.5), vec2(0.501)));
+	float border = hovered ? 1.0 - smoothstep(0.8, 1.6, abs(max(box.x, box.y))) : 0.0;
+	ALBEDO = mix(vec3(0.32), vec3(1.0), border);
+	ALPHA = max(0.75 * max(grid.x, grid.y), border);
+}
+)");
+		tp_grid_instance = rs->instance_create2(mi->get_mesh()->get_rid(), mi->get_world_3d()->get_scenario());
+		rs->instance_set_transform(tp_grid_instance, mi->get_global_transform());
+		rs->instance_geometry_set_cast_shadows_setting(tp_grid_instance, RenderingServer::SHADOW_CASTING_SETTING_OFF);
+		const bool second = dock->tp_into->get_selected() == 1 && dock->tp_uv->get_selected() == 1;
+		for (int i = 0; i < mi->get_mesh()->get_surface_count(); i++) {
+			Ref<ShaderMaterial> mat;
+			mat.instantiate();
+			mat->set_shader(shader);
+			if (i < (int)tp_surf.size() && tp_surf[i].target >= 0) {
+				const HwPaintTexture &t = tp_tex[tp_surf[i].target];
+				Ref<BaseMaterial3D> bm = t.material;
+				const Vector3 scale = second ? bm->get_uv2_scale() : bm->get_uv1_scale();
+				const Vector3 offset = second ? bm->get_uv2_offset() : bm->get_uv1_offset();
+				mat->set_shader_parameter("uv2_layer", second);
+				mat->set_shader_parameter("scale_px", Vector2(t.w * scale.x, t.h * scale.y));
+				mat->set_shader_parameter("offset_px", Vector2(t.w * offset.x, t.h * offset.y));
+			} else {
+				mat->set_shader_parameter("offset_px", Vector2(0.5, 0.5));
+			}
+			rs->instance_set_surface_override_material(tp_grid_instance, i, mat->get_rid());
+			tp_grid_materials.push_back(mat);
+		}
+	}
+	int hit = -1;
+	Vector2 cell;
+	const Vector2 view_size = p_cam->get_viewport()->get_visible_rect().size;
+	if (tp_tool == 5 && Rect2(Vector2(), view_size).has_point(mouse_pos)) {
+		if (!_tp_pixel(p_cam, mouse_pos, hit, cell)) {
+			hit = -1;
+		}
+	}
+	for (int i = 0; i < (int)tp_grid_materials.size(); i++) {
+		tp_grid_materials[i]->set_shader_parameter("highlight", i == hit);
+		if (i == hit) {
+			tp_grid_materials[i]->set_shader_parameter("cell", cell);
+			tp_grid_materials[i]->set_shader_parameter("pointer_uv", mouse_pos / view_size);
+		}
+	}
+}

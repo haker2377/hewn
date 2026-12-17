@@ -6,6 +6,9 @@
 // change the size and the strength. A stroke is one undo step (the 64x64 tiles it changed); the files are written
 // when the scene is saved and when the mode is left.
 #include "hw_editor.h"
+#include "hw_textures.h"
+#include "hw_bvh.h"
+#include <godot_cpp/classes/geometry3d.hpp>
 #include "../hw_undo_state.h"
 #include "hw_editor_util.h"
 
@@ -215,6 +218,17 @@ bool save_picture(const Ref<Image> &p_img, const String &p_path) {
 	return err == OK;
 }
 
+// Source pixels keep the exact PNG colors even when the imported texture uses lossy compression.
+bool read_picture(HwPaintTexture &t) {
+	if (t.path.get_extension().to_lower() == "png" && FileAccess::file_exists(t.path)) {
+		const String path = ProjectSettings::get_singleton()->globalize_path(t.path);
+		if (image_pixels(Image::load_from_file(path), t.px, t.w, t.h)) {
+			return true;
+		}
+	}
+	return t.texture.is_valid() && image_pixels(t.texture->get_image(), t.px, t.w, t.h);
+}
+
 // A new picture written and imported: its texture (null when that failed).
 Ref<Texture2D> new_picture(const Ref<Image> &p_img, const String &p_path) {
 	if (!save_picture(p_img, p_path)) {
@@ -303,6 +317,7 @@ void HewnEditorPlugin::exit_tpaint(bool p_reselect) {
 	if (tp_painting) {
 		_tp_stroke_end();
 	}
+	_tp_grid_clear();
 	tpaint = false;
 	tp_resizing = false;
 	tp_stencil_drag = 0;
@@ -372,10 +387,36 @@ void HewnEditorPlugin::tp_settings_changed() {
 
 // ------------------------------------------------------------------ what is painted
 
+// Detect material changes, including undo/redo of New, without reloading images or rebuilding the grid on every click.
+uint64_t HewnEditorPlugin::_tp_target_key(MeshInstance3D *p_mesh) const {
+	const bool detail = dock->tp_into->get_selected() == 1;
+	const bool second = detail && dock->tp_uv->get_selected() == 1;
+	const Ref<Mesh> mesh = p_mesh->get_mesh();
+	uint64_t h = mesh->get_instance_id();
+	auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+	mix(Variant(p_mesh->get_global_transform()).hash());
+	mix(detail ? (second ? 2 : 1) : 0);
+	for (int s = 0; s < mesh->get_surface_count(); s++) {
+		Ref<BaseMaterial3D> bm = p_mesh->get_active_material(s);
+		mix(bm.is_valid() ? bm->get_instance_id() : 0);
+		if (bm.is_valid()) {
+			Ref<Texture2D> tex = bm->get(detail ? "detail_albedo" : "albedo_texture");
+			mix(tex.is_valid() ? tex->get_instance_id() : 0);
+			mix(Variant(second ? bm->get_uv2_scale() : bm->get_uv1_scale()).hash());
+			mix(Variant(second ? bm->get_uv2_offset() : bm->get_uv1_offset()).hash());
+			if (detail) {
+				mix(bm->get_feature(BaseMaterial3D::FEATURE_DETAIL));
+				mix(bm->get_detail_uv());
+			}
+		}
+	}
+	return h;
+}
+
 // The surfaces of the painted mesh and their textures. With p_setup what is missing is made first (one undo step):
 // a material, the picture (a new file next to the scene, or a copy of one that cannot be written), the Detail
 // layer, a copy of the material when it must be this mesh's own (UV2), Hewn's UV2.
-bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
+bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new) {
 	MeshInstance3D *mi = tp_mesh();
 	if (!mi) {
 		return false;
@@ -384,7 +425,9 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 	const int into = dock && dock->tp_into ? dock->tp_into->get_selected() : 0; // 0 albedo, 1 detail
 	const int uvch = into == 0 ? 0 : (dock && dock->tp_uv ? dock->tp_uv->get_selected() : 0); // 0 UV1, 1 UV2
 	const String prop = into == 0 ? "albedo_texture" : "detail_albedo";
-	const int new_size = dock && dock->tp_size ? (512 << CLAMP(dock->tp_size->get_selected(), 0, 3)) : 1024;
+	const int width = dock && dock->tp_width ? CLAMP((int)dock->tp_width->get_value(), 1, 8192) : 1024;
+	const int height = dock && dock->tp_height ? CLAMP((int)dock->tp_height->get_value(), 1, 8192) : 1024;
+	bool created = false;
 	if (p_setup) {
 		EditorUndoRedoManager *ur = get_undo_redo();
 		bool any = false;
@@ -405,6 +448,7 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 		bool hn_mats_changed = false;
 		std::vector<std::pair<int, Ref<Material>>> slot_uses;
 		Dictionary hn_state_before;
+		std::vector<Ref<Material>> assigned;
 		for (int s = 0; s < mesh->get_surface_count(); s++) {
 			Ref<Material> m = mi->get_active_material(s);
 			Ref<BaseMaterial3D> bm = m;
@@ -418,23 +462,35 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 					continue;
 				}
 			}
+			if (uvch == 0 && (p_new || bm.is_null() || Ref<Texture2D>(bm->get(prop)).is_null())) {
+				const Array arr = mesh->surface_get_arrays(s);
+				if (arr.size() <= Mesh::ARRAY_TEX_UV || PackedVector2Array(arr[Mesh::ARRAY_TEX_UV]).is_empty()) {
+					continue;
+				}
+			}
+			if (m.is_valid() && std::find(assigned.begin(), assigned.end(), m) != assigned.end()) {
+				continue;
+			}
 			const bool hewn_default = hn && m.is_valid() && m == HewnMesh3D::get_default_material();
 			Ref<BaseMaterial3D> use = bm;
 			if (bm.is_null() || hewn_default) {
 				Ref<StandardMaterial3D> nm;
 				nm.instantiate();
+				if (texture_dock && texture_dock->get_default_nearest()) {
+					nm->set_texture_filter(BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS);
+				}
 				if (bm.is_valid()) {
 					nm->set_albedo(bm->get_albedo());
 				}
 				use = nm;
-			} else if (!editable_material(bm) || (uvch == 1 && material_shared(bm, mi))) {
+			} else if (!editable_material(bm) || ((uvch == 1 || p_new) && material_shared(bm, mi))) {
 				use = bm->duplicate(); // (this mesh's own: the model's file is not written, a UV2 layer is not shared)
 			}
 			// the picture
 			Ref<Texture2D> tex = use->get(prop);
-			if (tex.is_null() || !writable_picture(tex->get_path())) {
+			if (p_new || tex.is_null() || !writable_picture(tex->get_path())) {
 				Ref<Image> img;
-				if (tex.is_valid() && tex->get_image().is_valid()) {
+				if (!p_new && tex.is_valid() && tex->get_image().is_valid()) {
 					img = tex->get_image();
 					if (img->is_compressed()) {
 						img->decompress();
@@ -442,7 +498,7 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 					img->clear_mipmaps();
 					img->convert(Image::FORMAT_RGBA8);
 				} else {
-					img = Image::create_empty(new_size, new_size, false, Image::FORMAT_RGBA8);
+					img = Image::create_empty(width, height, false, Image::FORMAT_RGBA8);
 					img->fill(into == 0 ? Color(use->get_albedo().r, use->get_albedo().g, use->get_albedo().b, 1.0f) : Color(0, 0, 0, 0));
 				}
 				const String path = new_picture_path(mi, into == 0 ? "albedo" : (uvch == 1 ? "detail_uv2" : "detail"));
@@ -452,17 +508,21 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 					continue;
 				}
 				made.push_back(path);
+				created = true;
+				if (use == bm) {
+					assigned.push_back(m);
+				}
 				if (use == bm) {
 					begin();
 					ur->add_do_property(bm.ptr(), prop, nt);
 					ur->add_undo_property(bm.ptr(), prop, tex);
-					if (into == 0 && tex.is_null() && bm->get_albedo() != Color(1, 1, 1)) {
+					if (into == 0 && (p_new || tex.is_null()) && bm->get_albedo() != Color(1, 1, 1)) {
 						ur->add_do_property(bm.ptr(), "albedo_color", Color(1, 1, 1, bm->get_albedo().a)); // (the picture holds the color now)
 						ur->add_undo_property(bm.ptr(), "albedo_color", bm->get_albedo());
 					}
 				} else {
 					use->set(prop, nt);
-					if (into == 0 && tex.is_null()) {
+					if (into == 0 && (p_new || tex.is_null())) {
 						use->set_albedo(Color(1, 1, 1, use->get_albedo().a));
 					}
 				}
@@ -491,7 +551,11 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 			// the new / copied material on this surface: a Hewn mesh's slot (its faces with the built-in one get
 			// it), a plain mesh's surface override
 			begin();
-			if (hn) {
+			if (m.is_valid() && mi->get_material_override() == m) {
+				ur->add_do_property(mi, "material_override", use);
+				ur->add_undo_property(mi, "material_override", m);
+				assigned.push_back(m);
+			} else if (hn) {
 				int slot = -1;
 				for (int64_t i = 0; i < hn_mats.size(); i++) {
 					if (Ref<Material>(hn_mats[i]) == m && m.is_valid() && !hewn_default) {
@@ -544,6 +608,12 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 		}
 	}
 	// the surfaces as the mesh is now
+	const uint64_t key = _tp_target_key(mi);
+	if (key == tp_surf_key && !tp_surf.empty() && !p_new) {
+		return std::any_of(tp_surf.begin(), tp_surf.end(), [](const HwPaintSurface &ps) { return ps.target >= 0; });
+	}
+	tp_surf_key = key;
+	_tp_grid_clear();
 	tp_surf.clear();
 	Ref<Mesh> mesh = mi->get_mesh();
 	const Transform3D g = mi->get_global_transform();
@@ -553,18 +623,18 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 		HwPaintSurface ps;
 		Ref<BaseMaterial3D> bm = mi->get_active_material(s);
 		if (bm.is_null() || (into == 1 && !bm->get_feature(BaseMaterial3D::FEATURE_DETAIL))) {
-			tp_surf.push_back(ps);
+			tp_surf.push_back(std::move(ps));
 			continue;
 		}
 		Ref<Texture2D> tex = bm->get(prop);
 		if (tex.is_null()) {
-			tp_surf.push_back(ps);
+			tp_surf.push_back(std::move(ps));
 			continue;
 		}
 		// its picture: one entry per material and property (loaded again when the material holds another one now)
 		int ti = -1;
 		for (int i = 0; i < (int)tp_tex.size(); i++) {
-			if (tp_tex[i].material == bm && tp_tex[i].prop == prop) {
+			if (tp_tex[i].material == bm && tp_tex[i].prop == prop && tp_tex[i].texture == tex) {
 				ti = i;
 			}
 		}
@@ -582,9 +652,9 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 			t.texture = tex;
 			t.path = tex->get_path();
 			t.dirty = t.unsaved = false;
-			if (!image_pixels(tex->get_image(), t.px, t.w, t.h)) {
+			if (!read_picture(t)) {
 				t.px.clear();
-				tp_surf.push_back(ps);
+				tp_surf.push_back(std::move(ps));
 				continue;
 			}
 			t.orig = t.px;
@@ -597,7 +667,7 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 		const PackedInt32Array idx = arr[Mesh::ARRAY_INDEX];
 		if (uv.size() != v.size()) {
 			ps.target = -1;
-			tp_surf.push_back(ps);
+			tp_surf.push_back(std::move(ps));
 			continue;
 		}
 		const Vector3 sc = uvch == 1 ? bm->get_uv2_scale() : bm->get_uv1_scale();
@@ -620,9 +690,20 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup) {
 			ps.idx.assign(idx.ptr(), idx.ptr() + idx.size());
 		}
 		any_target = true;
-		tp_surf.push_back(ps);
+		tp_surf.push_back(std::move(ps));
 	}
-	return any_target;
+	// A replacement keeps its own undo entry. Saved pictures no longer on the mesh can release their CPU copies.
+	for (int i = 0; i < (int)tp_tex.size(); i++) {
+		HwPaintTexture &t = tp_tex[i];
+		if (t.prop != prop || t.px.empty() || t.unsaved || t.dirty) {
+			continue;
+		}
+		if (std::none_of(tp_surf.begin(), tp_surf.end(), [i](const HwPaintSurface &ps) { return ps.target == i; })) {
+			std::vector<uint8_t>().swap(t.px);
+			std::vector<uint8_t>().swap(t.orig);
+		}
+	}
+	return any_target && (!p_new || created);
 }
 
 // ------------------------------------------------------------------ the view
@@ -643,13 +724,13 @@ void HewnEditorPlugin::_tp_view(Camera3D *p_cam) {
 	tp_zcam = p_cam->get_global_transform();
 	tp_zw = MAX(1, (int)tp_vsize.x);
 	tp_zh = MAX(1, (int)tp_vsize.y);
-	tp_zbuf.assign((size_t)tp_zw * tp_zh, 1e30f);
 	for (HwPaintSurface &ps : tp_surf) {
 		ps.clip.resize(ps.pos.size());
 		for (size_t i = 0; i < ps.pos.size(); i++) {
 			ps.clip[i] = tp_proj.xform(Vector4(ps.pos[i].x, ps.pos[i].y, ps.pos[i].z, 1.0f));
 		}
 	}
+	tp_zbuf.assign((size_t)tp_zw * tp_zh, 1e30f);
 	// the depth: every triangle in front of the camera, by its pixels (1/w goes straight across the screen)
 	for (const HwPaintSurface &ps : tp_surf) {
 		for (size_t t = 0; t + 2 < ps.idx.size(); t += 3) {
@@ -695,43 +776,35 @@ void HewnEditorPlugin::_tp_view(Camera3D *p_cam) {
 
 // The mesh's triangle under a point of the screen (the nearest), with the point's place in it.
 bool HewnEditorPlugin::_tp_hit(Camera3D *p_cam, const Vector2 &p_pos, int &r_surf, int &r_tri, Vector3 &r_bary) const {
+	const Vector3 origin = p_cam->project_ray_origin(p_pos);
+	const Vector3 dir = p_cam->project_ray_normal(p_pos);
 	float best = 1e30f;
 	r_surf = r_tri = -1;
 	for (int si = 0; si < (int)tp_surf.size(); si++) {
 		const HwPaintSurface &ps = tp_surf[si];
-		if (ps.target < 0 || ps.clip.size() != ps.pos.size()) {
+		if (ps.target < 0) {
 			continue;
 		}
-		for (size_t t = 0; t + 2 < ps.idx.size(); t += 3) {
-			Vector2 p[3];
-			float iw[3];
-			bool ok = true;
-			for (int k = 0; k < 3; k++) {
-				const Vector4 &c = ps.clip[ps.idx[t + k]];
-				ok = ok && _tp_screen(c, p[k]);
-				iw[k] = c.w > 1e-6f ? 1.0f / c.w : 0.0f;
+		// Dragging a pencil samples every screen pixel. Reuse the triangle tree for the whole surface.
+		if (!ps.tree) {
+			ps.tree = std::make_shared<TriBVH>();
+			ps.tree->tris.reserve(ps.idx.size() / 3);
+			for (size_t t = 0; t + 2 < ps.idx.size(); t += 3) {
+				ps.tree->tris.push_back({ ps.pos[ps.idx[t]], ps.pos[ps.idx[t + 1]], ps.pos[ps.idx[t + 2]], (int)(t / 3) });
 			}
-			if (!ok) {
-				continue;
-			}
-			const float area = (p[1] - p[0]).cross(p[2] - p[0]);
-			if (std::fabs(area) < 1e-9f) {
-				continue;
-			}
-			const float l0 = (p[1] - p_pos).cross(p[2] - p_pos) / area, l1 = (p[2] - p_pos).cross(p[0] - p_pos) / area;
-			const float l2 = 1.0f - l0 - l1;
-			if (l0 < 0.0f || l1 < 0.0f || l2 < 0.0f) {
-				continue;
-			}
-			const float s = l0 * iw[0] + l1 * iw[1] + l2 * iw[2];
-			if (s <= 0.0f || 1.0f / s >= best) {
-				continue;
-			}
-			best = 1.0f / s;
-			r_surf = si;
-			r_tri = (int)(t / 3);
-			r_bary = Vector3(l0 * iw[0] / s, l1 * iw[1] / s, l2 * iw[2] / s); // (in the triangle, not on the screen)
+			ps.tree->index_triangles();
 		}
+		float distance;
+		const int tri = ps.tree->raycast(origin, dir, distance, false);
+		if (tri >= 0 && distance < best) {
+			best = distance;
+			r_surf = si;
+			r_tri = tri;
+		}
+	}
+	if (r_surf >= 0) {
+		const TriBVH::Tri &tri = tp_surf[r_surf].tree->tris[r_tri];
+		r_bary = Geometry3D::get_singleton()->get_triangle_barycentric_coords(origin + dir * best, tri.a, tri.b, tri.c);
 	}
 	return r_surf >= 0;
 }
@@ -759,7 +832,7 @@ HewnEditorPlugin::TPTile &HewnEditorPlugin::_tp_tile(int p_tex, int p_tile) {
 }
 
 // One dab of the brush at a point of the screen.
-void HewnEditorPlugin::_tp_dab(Camera3D *p_cam, const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir) {
+void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir) {
 	if (!dock) {
 		return;
 	}
@@ -1082,7 +1155,7 @@ void HewnEditorPlugin::_tp_dab(Camera3D *p_cam, const Vector2 &p_pos, float p_pr
 }
 
 // The stroke from where it was to p_pos: dabs at the brush's spacing.
-void HewnEditorPlugin::_tp_stroke_to(Camera3D *p_cam, const Vector2 &p_pos) {
+void HewnEditorPlugin::_tp_stroke_to(const Vector2 &p_pos) {
 	const float spacing = dock && dock->tp_spacing ? MAX(1.0f, (float)dock->tp_spacing->get_value()) : 15.0f;
 	const float step = MAX(1.0f, tp_radius * spacing * 0.01f);
 	const Vector2 d = p_pos - tp_last;
@@ -1097,7 +1170,7 @@ void HewnEditorPlugin::_tp_stroke_to(Camera3D *p_cam, const Vector2 &p_pos) {
 	while (len >= left) {
 		at += dir * left;
 		len -= left;
-		_tp_dab(p_cam, at, tp_pressure, dir);
+		_tp_dab(at, tp_pressure, dir);
 		left = step;
 	}
 	tp_left = left - len;
@@ -1106,6 +1179,9 @@ void HewnEditorPlugin::_tp_stroke_to(Camera3D *p_cam, const Vector2 &p_pos) {
 
 // The stroke's undo step: the tiles it changed, before and after.
 void HewnEditorPlugin::_tp_stroke_end() {
+	if (tp_painting && !tp_moved && tp_tool <= 2) {
+		_tp_dab(tp_last, 1.0f, Vector2()); // a click uses the view captured at press
+	}
 	tp_painting = false;
 	if (tp_stroke.empty()) {
 		return;
@@ -1134,10 +1210,10 @@ void HewnEditorPlugin::_tp_stroke_end() {
 	if (by_tex.empty()) {
 		return;
 	}
-	static const char *names[5] = { "Texture Paint: Draw", "Texture Paint: Erase", "Texture Paint: Blur", "Texture Paint: Fill", "Texture Paint: Draw" };
+	static const char *names[6] = { "Texture Paint: Draw", "Texture Paint: Erase", "Texture Paint: Blur", "Texture Paint: Fill", "Texture Paint: Draw", "Texture Paint: Pencil" };
 	EditorUndoRedoManager *ur = get_undo_redo();
 	MeshInstance3D *mi = tp_mesh();
-	ur->create_action(names[CLAMP(tp_tool, 0, 4)], UndoRedo::MERGE_DISABLE, mi ? (Object *)mi : (Object *)this);
+	ur->create_action(names[CLAMP(tp_tool, 0, 5)], UndoRedo::MERGE_DISABLE, mi ? (Object *)mi : (Object *)this);
 	for (auto &bt : by_tex) {
 		const int id = tp_undo_next++;
 		tp_undo[id] = bt.second;
@@ -1171,7 +1247,7 @@ void HewnEditorPlugin::_tp_undo_apply(int p_id, bool p_after) {
 	HwPaintTexture &t = tp_tex[u.tex];
 	if (t.px.empty()) {
 		// (out of the mode: the picture loaded again from its texture)
-		if (t.texture.is_null() || !image_pixels(t.texture->get_image(), t.px, t.w, t.h)) {
+		if (!read_picture(t)) {
 			return;
 		}
 		t.orig = t.px;
@@ -1278,16 +1354,44 @@ void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 }
 
 // The eyedropper: the picture's color under the mouse (p_second: into the second color).
-bool HewnEditorPlugin::_tp_pick(Camera3D *p_cam, const Vector2 &p_pos, bool p_second) {
+bool HewnEditorPlugin::_tp_pixel(Camera3D *p_cam, const Vector2 &p_pos, int &r_surface, Vector2 &r_cell) const {
 	int si, tri;
 	Vector3 b;
 	if (!_tp_hit(p_cam, p_pos, si, tri, b) || !dock) {
 		return false;
 	}
 	const HwPaintSurface &ps = tp_surf[si];
-	const HwPaintTexture &tx = tp_tex[ps.target];
-	const Vector2 uv = ps.uv[ps.idx[tri * 3]] * b.x + ps.uv[ps.idx[tri * 3 + 1]] * b.y + ps.uv[ps.idx[tri * 3 + 2]] * b.z;
-	const int X = (((int)std::floor(uv.x) % tx.w) + tx.w) % tx.w, Y = (((int)std::floor(uv.y) % tx.h) + tx.h) % tx.h;
+	r_surface = si;
+	r_cell = (ps.uv[ps.idx[tri * 3]] * b.x + ps.uv[ps.idx[tri * 3 + 1]] * b.y + ps.uv[ps.idx[tri * 3 + 2]] * b.z).floor();
+	return r_cell.is_finite();
+}
+
+void HewnEditorPlugin::_tp_pencil(Camera3D *p_cam, const Vector2 &p_at) {
+	int si;
+	Vector2 cell;
+	if (!_tp_pixel(p_cam, p_at, si, cell)) {
+		return;
+	}
+	const int id = tp_surf[si].target;
+	HwPaintTexture &t = tp_tex[id];
+	const int x = (int)Math::fposmod(cell.x, (float)t.w), y = (int)Math::fposmod(cell.y, (float)t.h);
+	const Color color = dock->tp_color->get_pick_color();
+	uint8_t *pixel = &t.px[((size_t)y * t.w + x) * 4];
+	_tp_tile(id, (y / TILE) * ((t.w + TILE - 1) / TILE) + x / TILE);
+	for (int k = 0; k < 4; k++) {
+		pixel[k] = (uint8_t)CLAMP((int)std::lround(color[k] * 255.0f), 0, 255);
+	}
+	t.dirty = t.unsaved = true;
+}
+
+bool HewnEditorPlugin::_tp_pick(Camera3D *p_cam, const Vector2 &p_pos, bool p_second) {
+	int si;
+	Vector2 cell;
+	if (!_tp_pixel(p_cam, p_pos, si, cell)) {
+		return false;
+	}
+	const HwPaintTexture &tx = tp_tex[tp_surf[si].target];
+	const int X = (int)Math::fposmod(cell.x, (float)tx.w), Y = (int)Math::fposmod(cell.y, (float)tx.h);
 	const uint8_t *p = &tx.px[((size_t)Y * tx.w + X) * 4];
 	const Color c(p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f, 1.0f);
 	ColorPickerButton *to = p_second ? dock->tp_color2 : dock->tp_color;
@@ -1311,6 +1415,11 @@ void HewnEditorPlugin::_tp_show(int p_tex) {
 }
 
 void HewnEditorPlugin::_tp_flush() {
+	MeshInstance3D *mi = tp_mesh();
+	if (mi && !tp_painting && tp_surf_key != _tp_target_key(mi)) {
+		_tp_prepare(false);
+		update_overlays();
+	}
 	for (int i = 0; i < (int)tp_tex.size(); i++) {
 		if (tp_tex[i].dirty) {
 			_tp_show(i);
@@ -1429,7 +1538,7 @@ String HewnEditorPlugin::tp_status() const {
 		}
 	}
 	if (seen.empty()) {
-		s += String("  ") + T("(the picture made with the first stroke)");
+		s += String("  ") + T("New or paint to create a texture");
 	} else {
 		const HwPaintTexture &t = tp_tex[seen[0]];
 		s += vformat("  %s %dx%d", t.path.get_file(), t.w, t.h);

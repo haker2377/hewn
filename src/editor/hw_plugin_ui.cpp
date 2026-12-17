@@ -7,7 +7,7 @@
 // Object mode: selecting and measuring; edit mode: also the mesh tools; Vertex Paint: the paint tools and
 // the selection (the mask).
 bool HewnEditorPlugin::tool_shown(int p_tool) const {
-	const bool tp_tool_id = p_tool >= TOOLCOL_TP_DRAW && p_tool <= TOOLCOL_TP_PICKER;
+	const bool tp_tool_id = (p_tool >= TOOLCOL_TP_DRAW && p_tool <= TOOLCOL_TP_PICKER) || p_tool == TOOLCOL_TP_PENCIL;
 	const bool wp_tool_id = p_tool >= TOOLCOL_WP_DRAW && p_tool <= TOOLCOL_WP_SAMPLE;
 	if (tpaint) {
 		return tp_tool_id;
@@ -51,7 +51,7 @@ bool HewnEditorPlugin::tool_shown(int p_tool) const {
 
 int HewnEditorPlugin::active_tool() const {
 	if (tpaint) {
-		return TOOLCOL_TP_DRAW + CLAMP(tp_tool, 0, 4);
+		return tp_tool == 5 ? TOOLCOL_TP_PENCIL : TOOLCOL_TP_DRAW + CLAMP(tp_tool, 0, 4);
 	}
 	if (wpaint) {
 		return TOOLCOL_WP_DRAW + CLAMP(wp_tool, 0, 4);
@@ -97,8 +97,11 @@ int HewnEditorPlugin::active_tool() const {
 }
 
 void HewnEditorPlugin::select_tool(int p_tool) {
-	if (p_tool >= TOOLCOL_TP_DRAW && p_tool <= TOOLCOL_TP_PICKER) {
-		tp_tool = p_tool - TOOLCOL_TP_DRAW;
+	if ((p_tool >= TOOLCOL_TP_DRAW && p_tool <= TOOLCOL_TP_PICKER) || p_tool == TOOLCOL_TP_PENCIL) {
+		tp_tool = p_tool == TOOLCOL_TP_PENCIL ? 5 : p_tool - TOOLCOL_TP_DRAW;
+		if (dock) {
+			dock->sync_tpaint_bar();
+		}
 		if (!tpaint) {
 			enter_tpaint();
 		}
@@ -486,6 +489,11 @@ void HewnEditorPlugin::_process(double p_delta) {
 		exit_wpaint(false);
 	}
 	if (tpaint) {
+		// Importing a new picture can take the release event away from the viewport.
+		if (tp_painting && !Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) {
+			_tp_stroke_end();
+			update_overlays();
+		}
 		_tp_flush(); // (the painting shown, once a frame)
 		if (!tp_mesh()) {
 			exit_tpaint(false);

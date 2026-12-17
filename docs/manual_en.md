@@ -1313,6 +1313,8 @@ LMB makes the normals smooth, Ctrl+LMB flat.
 
 X swaps the two colors, D resets them to black and white.
 
+Palette is shared with Texture Paint. Click to pick a color, right-click to remove it. Import and export use GPL (RGB).
+
 ### Bake Light
 
 The Colors menu or Object -> "Bake Light to Vertex Colors". Writes the light and shadows of the scene's lights into the
@@ -1334,8 +1336,8 @@ The Material tab: the texture moves across the faces (water, a conveyor).
 
 ![](images/texture_paint.png)
 
-The menu at the start of the toolbar, Tab leaves. Paints on the albedo (UV1) or on the Detail layer (UV1 or UV2). With no
-picture yet the first stroke makes a PNG next to the scene.
+The menu at the start of the toolbar, Tab leaves. Paints on the albedo (UV1) or on the Detail layer (UV1 or UV2). Set the
+width and height, then click New to create a PNG next to the scene. The first stroke also creates a missing texture.
 
 LMB - paint, Ctrl+wheel - radius, Shift+wheel - strength, Ctrl+click - eyedropper, X - swap colors.
 
@@ -1344,6 +1346,11 @@ LMB - paint, Ctrl+wheel - radius, Shift+wheel - strength, Ctrl+click - eyedroppe
 **Keys:** B / E
 
 Erase clears the Detail layer and brings the albedo back to how it was.
+
+### Pencil
+![](icons/tool_pencil.svg)
+
+One click paints one pixel. Pixel Grid shows the boundaries and outlines the pixel under the cursor in white.
 
 ### Blur, Fill, Eyedropper
 ![](icons/tp_blur.svg) ![](icons/tool_fill.svg) ![](icons/tool_picker.svg)

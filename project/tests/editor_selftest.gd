@@ -571,7 +571,8 @@ func _tp_file(path: String, dark: bool) -> int:
 
 func _r88(scene: Node) -> void:
 	var m := HewnMesh3D.new()
-	m.name = "R88Paint"
+	m.name = "R88Paint%d" % Time.get_ticks_usec()
+	var prefix := m.name.to_snake_case() + "_"
 	scene.add_child(m)
 	m.owner = scene
 	m.shape = 1
@@ -600,6 +601,63 @@ func _r88(scene: Node) -> void:
 	await undo(m)
 	dark = await _tp_file(path, true)
 	check(dark == 0, "Texture Paint: the stroke undone (%d)" % dark)
+	# New is immediate. A pencil click writes one exact RGBA texel, including on a non-square image.
+	var base := EditorInterface.get_base_control()
+	var width := base.find_child("TPWidth", true, false)
+	var height := base.find_child("TPHeight", true, false)
+	width.set_value(37)
+	height.set_value(23)
+	base.find_child("TPNew", true, false).pressed.emit()
+	await frames(3)
+	var fresh := (m.materials[0] as BaseMaterial3D).albedo_texture
+	var fresh_path := fresh.resource_path if fresh else ""
+	var img := Image.load_from_file(ProjectSettings.globalize_path(fresh_path)) if fresh else null
+	check(img != null and img.get_size() == Vector2i(37, 23) and fresh_path != path and FileAccess.file_exists(path), "New immediately creates a separate 37 x 23 PNG")
+	var paint: ColorPickerButton = base.find_child("TPColor", true, false)
+	var sample := Color8(17, 128, 237)
+	paint.color = sample
+	base.find_child("PaletteAction0", true, false).pressed.emit()
+	base.find_child("PaletteAction1", true, false).pressed.emit()
+	var popup := base.find_child("PaintPalette", true, false)
+	var grid: GridContainer = popup.find_children("*", "GridContainer", true, false)[0]
+	paint.color = Color.BLACK
+	grid.get_child(0).pressed.emit()
+	check(paint.color.is_equal_approx(sample), "a palette swatch sets the texture paint color")
+	var file: EditorFileDialog = base.find_child("PaletteFile", true, false)
+	var gpl := "user://hewn_test_%d.gpl" % Time.get_ticks_usec()
+	file.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	file.file_selected.emit(gpl)
+	check(FileAccess.get_file_as_string(gpl).contains("17 128 237"), "GPL exports the selected RGB")
+	file.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	file.file_selected.emit(gpl)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(gpl))
+	var list: OptionButton = popup.find_children("*", "OptionButton", true, false)[0]
+	check(list.item_count == 3 and list.selected == 2 and grid.get_child_count() == 1, "GPL imported as a separate palette")
+	base.find_child("Tool40", true, false).pressed.emit()
+	await frames(2)
+	check(not base.find_child("TPRadius", true, false).is_visible_in_tree(), "pencil has no radius")
+	await click(at)
+	await _tp_file(fresh_path, true)
+	if img:
+		var result := Image.load_from_file(ProjectSettings.globalize_path(fresh_path))
+		var changed := 0
+		var exact := 0
+		for y in img.get_height():
+			for x in img.get_width():
+				if img.get_pixel(x, y) != result.get_pixel(x, y):
+					changed += 1
+					if result.get_pixel(x, y).is_equal_approx(sample):
+						exact += 1
+		check(changed == 1 and exact == 1, "pencil changes one pixel to the selected color (%d)" % changed)
+		await undo(m)
+		await _tp_file(fresh_path, true)
+		check(Image.load_from_file(ProjectSettings.globalize_path(fresh_path)).get_data() == img.get_data(), "undo restores the pencil pixel")
+		await undo(m)
+		check((m.materials[0] as BaseMaterial3D).albedo_texture == tex, "undo New restores the previous texture")
+	base.find_child("Tool30", true, false).pressed.emit()
+	paint.color = Color.BLACK
+	width.set_value(1024)
+	height.set_value(1024)
 	# a Detail layer on UV2: the material gets it, the mesh its UV2
 	var into: OptionButton = EditorInterface.get_base_control().find_child("TPInto", true, false)
 	var uvb: OptionButton = EditorInterface.get_base_control().find_child("TPUV", true, false)
@@ -622,6 +680,16 @@ func _r88(scene: Node) -> void:
 	await frames(3)
 	var back := EditorInterface.get_selection().get_selected_nodes()
 	check(back.size() == 1 and back[0] == m and not tm.is_visible_in_tree(), "Tab: out of Texture Paint, the mesh selected again")
+	pm.id_pressed.emit(2)
+	await frames(3)
+	check(base.find_child("VertexPalette", true, false).is_visible_in_tree(), "palette available in vertex painting")
+	var vertex: ColorPickerButton = base.find_child("VertexColor", true, false)
+	var old_color := vertex.color
+	grid.get_child(0).pressed.emit()
+	check(vertex.color.is_equal_approx(sample), "vertex painting uses the imported palette too")
+	vertex.color = old_color
+	pm.id_pressed.emit(0)
+	await frames(3)
 	var saved := Image.load_from_file(ProjectSettings.globalize_path(dpath)) if dpath != "" else null
 	var seen := 0
 	if saved:
@@ -640,7 +708,7 @@ func _r88(scene: Node) -> void:
 	m.queue_free()
 	await frames(2)
 	for f in DirAccess.get_files_at("res://tests"):
-		if f.begins_with("r_88_paint"):
+		if f.begins_with(prefix):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path("res://tests/" + f))
 	EditorInterface.get_resource_filesystem().scan()
 	await frames(5)
@@ -8073,6 +8141,11 @@ func _run() -> void:
 	await _r85(scene)
 	await _r86(scene)
 	await _r87(scene)
+	# Texture creation notifications can intercept later simulated clicks in a small viewport.
+	var toaster := EditorInterface.get_editor_toaster()
+	var show_notifications := toaster.visible if toaster else false
+	if toaster:
+		toaster.hide()
 	await _r88(scene)
 	await _r89(scene)
 	await select_node(r49_m)
@@ -9663,6 +9736,8 @@ func _run() -> void:
 	await _r95(scene)
 	await _r96(scene)
 	await _r97(scene)
+	if toaster:
+		toaster.visible = show_notifications
 	await _r98(scene)
 	await _r99(scene)
 	await _r100(scene)

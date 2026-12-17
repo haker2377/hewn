@@ -70,6 +70,11 @@ struct TriBVH {
 				tris.push_back({ m.pos[F.v[tr[k]]], m.pos[F.v[tr[k + 1]]], m.pos[F.v[tr[k + 2]]], f });
 			}
 		}
+		index_triangles();
+	}
+
+	void index_triangles() {
+		nodes.clear();
 		order.resize(tris.size());
 		for (size_t i = 0; i < tris.size(); i++) {
 			order[i] = (int)i;
