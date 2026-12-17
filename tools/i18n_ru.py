@@ -2898,6 +2898,8 @@ RU = {
     'New or paint to create a texture': 'Нажмите «Новая» или сделайте мазок',
     'Create a new PNG for the active layer': 'Создать новый PNG для активного слоя',
     'Pixel Grid': 'Сетка пикселей',
+    'Grid line width': 'Толщина линий сетки',
+    'Grid opacity': 'Непрозрачность сетки',
     'Palette': 'Палитра',
     'Palette name': 'Название палитры',
     'Add Color': 'Добавить цвет',

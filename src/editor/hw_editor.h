@@ -1015,6 +1015,7 @@ public:
 	OptionButton *tp_uv = nullptr; // UV1 / UV2
 	HewnDragField *tp_width = nullptr, *tp_height = nullptr;
 	Button *tp_grid = nullptr;
+	HSlider *tp_grid_width = nullptr, *tp_grid_opacity = nullptr;
 
 	struct PaintPalette {
 		String name;
