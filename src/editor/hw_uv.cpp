@@ -1011,7 +1011,7 @@ void HewnUVCanvas::build_header(Control *p_parent) {
 	menu("Select", { { "All  A", 200 }, { "None  Alt+A", 201 }, { "Invert  Ctrl+I", 202 }, { "", -1 }, { "Linked  Ctrl+L", 203 }, { "Island under the mouse  L", 204 },
 						   { "Overlapping Islands", 205 }, { "", -1 }, { "Hide Selected  H", 206 }, { "Hide Unselected  Shift+H", 207 }, { "Reveal  Alt+H", 208 },
 						   });
-	menu("Image", { { "Show Texture", 1300 }, { "Tile Texture", 1301 } });
+	menu("Image", { { "Show Texture", 1300 }, { "Tile Texture", 1301 }, { "Nearest Filtering", 1302 } });
 	menu("UV", { { "Unwrap...  U", 450 }, { "", -1 }, { "Pack Islands  Ctrl+P", 400 }, { "Average Islands Scale  Ctrl+A", 401 }, { "Pack: Rotate", 1410 },
 					   { "Pack: Same Texel Density", 1411 }, { "", -1 }, { "Quadrify", 451 }, { "Relax", 452 }, { "Align Horizontally", 453 }, { "Align Vertically", 454 },
 					   { "Distribute Evenly", 455 }, { "Stack Similar Islands", 456 }, { "", -1 }, { "Fit to Hotspot Cell", 457 }, { "Fit to Hotspot Cell: Width", 458 },
@@ -1160,6 +1160,8 @@ void HewnUVCanvas::on_menu(int p_id) {
 						pm->set_item_checked(j, pack_scale);
 					} else if (id == 1301) {
 						pm->set_item_checked(j, tile_texture);
+					} else if (id == 1302) {
+						pm->set_item_checked(j, get_texture_filter() == TEXTURE_FILTER_NEAREST);
 					} else if (id == 1501 || id == 1502) {
 						pm->set_item_checked(j, stretch_view == id - 1500);
 					} else if (id == 1510) {
@@ -1183,6 +1185,8 @@ void HewnUVCanvas::on_menu(int p_id) {
 		show_texture = !show_texture;
 	} else if (p_id == 1301) {
 		tile_texture = !tile_texture;
+	} else if (p_id == 1302) {
+		set_texture_filter(get_texture_filter() == TEXTURE_FILTER_NEAREST ? TEXTURE_FILTER_PARENT_NODE : TEXTURE_FILTER_NEAREST);
 	} else if (p_id == 1501 || p_id == 1502) {
 		stretch_view = stretch_view == p_id - 1500 ? 0 : p_id - 1500;
 		if (stretch_slider) {

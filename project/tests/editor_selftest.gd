@@ -569,6 +569,33 @@ func _tp_file(path: String, dark: bool) -> int:
 	return n
 
 
+func _test_palette_delete() -> void:
+	var base := EditorInterface.get_base_control()
+	var popup := base.find_child("PaintPalette", true, false)
+	var list: OptionButton = popup.find_children("*", "OptionButton", true, false)[0]
+	var grid: GridContainer = popup.find_children("*", "GridContainer", true, false)[0]
+	var remove: Button = popup.find_child("PaletteAction4", true, false)
+	var count := list.item_count
+	for i in count:
+		remove.pressed.emit()
+		await frames(2)
+		var dialog: ConfirmationDialog = base.find_child("DeletePaintPalette", true, false)
+		if not dialog:
+			check(false, "palette deletion asks for confirmation")
+			return
+		if i == 0:
+			check(dialog.visible and dialog.dialog_text.contains(list.get_item_text(list.selected)), "confirmation identifies the current palette")
+			dialog.get_cancel_button().pressed.emit()
+			await frames(2)
+			check(list.item_count == count, "cancel keeps the palette")
+			remove.pressed.emit()
+			await frames(2)
+		dialog.get_ok_button().pressed.emit()
+		await frames(2)
+		check(list.item_count == maxi(1, count - i - 1) and list.selected >= 0, "palette deleted and a valid palette selected")
+	check(grid.get_child_count() == 0, "deleting the last palette leaves an empty one")
+
+
 func _r88(scene: Node) -> void:
 	var m := HewnMesh3D.new()
 	m.name = "R88Paint%d" % Time.get_ticks_usec()
@@ -5356,6 +5383,18 @@ func _run() -> void:
 	var r28_menus := []
 	if r28_hdr:
 		for r28_mb in r28_hdr.find_children("*", "MenuButton", true, false):
+			if r28_mb.text == "Image" and r28_cv:
+				var image_menu: PopupMenu = r28_mb.get_popup()
+				var nearest := image_menu.get_item_index(1302)
+				check(nearest >= 0 and image_menu.is_item_checkable(nearest), "UV image menu has a nearest filter toggle")
+				if nearest >= 0:
+					var prior_filter := r28_cv.texture_filter
+					image_menu.id_pressed.emit(1302)
+					image_menu.about_to_popup.emit()
+					check(image_menu.is_item_checked(nearest) and r28_cv.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "nearest filtering enabled on the UV canvas")
+					image_menu.id_pressed.emit(1302)
+					image_menu.about_to_popup.emit()
+					check(not image_menu.is_item_checked(nearest) and r28_cv.texture_filter == prior_filter, "UV image filter restored")
 			if r28_mb.text != "▾":  # (a small menu without a name)
 				r28_menus.append(r28_mb.text)
 	check(r28_menus == ["View", "Select", "Image", "UV"], "the UV editor has View / Select / Image / UV menus (%s)" % [r28_menus])
@@ -9743,6 +9782,7 @@ func _run() -> void:
 	await _r100(scene)
 	# (near the end: its dialog leaves the headless view's input odd for the tests after it)
 	await _r90(scene)
+	await _test_palette_delete()
 	# Project Settings > Plugins: Hewn off takes its docks and the Quad screen away, on brings them back
 	# (this test lives under the plugin: it moves out first)
 	var r51_pl := get_parent()

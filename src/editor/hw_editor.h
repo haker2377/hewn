@@ -1028,6 +1028,8 @@ public:
 	OptionButton *palette_list = nullptr;
 	LineEdit *palette_name = nullptr;
 	EditorFileDialog *palette_file = nullptr;
+	ConfirmationDialog *palette_delete = nullptr;
+	void _palette_delete_confirmed();
 	void palette_button(Container *p_row, const String &p_name);
 	void _palette_action(int p_action);
 	void _palette_select(int p_index);

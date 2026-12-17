@@ -64,11 +64,14 @@ void HewnDock::palette_button(Container *p_row, const String &p_name) {
 		box->add_child(scroll);
 		palette_grid = memnew(GridContainer);
 		palette_grid->set_columns(10);
+		palette_grid->add_theme_constant_override("h_separation", 0);
+		palette_grid->add_theme_constant_override("v_separation", 0);
 		scroll->add_child(palette_grid);
 		bar = memnew(HBoxContainer);
 		box->add_child(bar);
 		action(T("Import GPL"), 2);
 		action(T("Export GPL"), 3);
+		action(T("Delete Palette"), 4);
 		palette_file = memnew(EditorFileDialog);
 		palette_file->set_name("PaletteFile");
 		palette_file->set_access(EditorFileDialog::ACCESS_FILESYSTEM);
@@ -157,7 +160,6 @@ void HewnDock::_palette_select(int p_index) {
 		Ref<StyleBoxFlat> style;
 		style.instantiate();
 		style->set_bg_color(p.colors[i]);
-		style->set_corner_radius_all(3);
 		for (const char *state : { "normal", "pressed", "hover" }) {
 			b->add_theme_stylebox_override(state, style);
 		}
@@ -204,6 +206,18 @@ void HewnDock::_palette_action(int p_action) {
 		p.labels.push_back("");
 		_palette_save();
 		_palette_select(palette_index);
+	} else if (p_action == 4) {
+		palette_popup->hide();
+		if (!palette_delete) {
+			palette_delete = memnew(ConfirmationDialog);
+			palette_delete->set_name("DeletePaintPalette");
+			palette_delete->set_title(T("Delete Palette"));
+			palette_delete->set_ok_button_text(T("Delete"));
+			palette_delete->connect("confirmed", callable_mp(this, &HewnDock::_palette_delete_confirmed));
+			add_child(palette_delete);
+		}
+		palette_delete->set_text(vformat(T("Delete palette '%s'?"), palettes[palette_index].name));
+		palette_delete->popup_centered();
 	} else {
 		const bool save = p_action == 3;
 		if (save && palettes[palette_index].colors.is_empty()) {
@@ -215,6 +229,17 @@ void HewnDock::_palette_action(int p_action) {
 		palette_file->set_current_file(save ? palettes[palette_index].name.validate_filename() + String(".gpl") : String());
 		palette_file->popup_file_dialog();
 	}
+}
+
+void HewnDock::_palette_delete_confirmed() {
+	palettes.erase(palettes.begin() + palette_index);
+	if (palettes.empty()) {
+		palettes.push_back({ T("Palette"), {}, {} });
+	}
+	// The next palette can occupy the same index. Force a save even in that case.
+	const int next = MIN(palette_index, (int)palettes.size() - 1);
+	palette_index = -1;
+	_palette_select(next);
 }
 
 void HewnDock::_palette_path(const String &p_path) {
