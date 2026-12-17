@@ -10,6 +10,7 @@
 #include <godot_cpp/classes/check_box.hpp>
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/editor_plugin.hpp>
+#include <godot_cpp/classes/editor_dock.hpp>
 #include <godot_cpp/classes/environment.hpp>
 #include <godot_cpp/classes/input_event.hpp>
 #include <godot_cpp/classes/label.hpp>
@@ -257,6 +258,8 @@ class HewnQuadPlugin : public EditorPlugin {
 	GDCLASS(HewnQuadPlugin, EditorPlugin)
 
 	HewnQuadView *view = nullptr;
+	EditorDock *quad_dock = nullptr;
+	void _dock_visibility();
 	bool screen_visible = false;
 
 protected:
@@ -264,7 +267,7 @@ protected:
 	void _notification(int p_what);
 
 public:
-	bool _has_main_screen() const override { return true; }
+	bool _has_main_screen() const override;
 	String _get_plugin_name() const override { return "Quad"; }
 	Ref<Texture2D> _get_plugin_icon() const override;
 	void _make_visible(bool p_visible) override;

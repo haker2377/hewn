@@ -20,6 +20,7 @@
 #include <godot_cpp/classes/animation_player.hpp>
 #include <godot_cpp/classes/confirmation_dialog.hpp>
 #include <godot_cpp/classes/label.hpp>
+#include <godot_cpp/classes/spin_box.hpp>
 #include <godot_cpp/classes/line_edit.hpp>
 #include <godot_cpp/classes/look_at_modifier3d.hpp>
 #include <godot_cpp/classes/marker3d.hpp>
@@ -720,6 +721,9 @@ void HewnEditorPlugin::pose_op(int p_id) {
 				v.push_back(s->get_bone_pose_position(b));
 				v.push_back(s->get_bone_pose_rotation(b));
 				v.push_back(s->get_bone_pose_scale(b));
+				if (s->has_method("get_bone_skin_scale")) {
+					v.push_back(s->call("get_bone_skin_scale", b));
+				}
 				pose_clipboard[s->get_bone_name(b)] = v;
 			}
 			toast(vformat(T("Pose copied: %d bones"), (int)pose_sel.size()));
@@ -817,6 +821,48 @@ void HewnEditorPlugin::pose_op(int p_id) {
 		case 62:
 			_pose_remove_constraints();
 			break;
+		case 63: {
+			if (!s->has_method("get_bone_skin_scale")) {
+				break;
+			}
+			if (pose_sel.empty()) {
+				toast(T("Pose Mode: select a bone first (click it)"));
+				break;
+			}
+			if (!pose_skin_dialog) {
+				pose_skin_dialog = memnew(ConfirmationDialog);
+				pose_skin_dialog->set_name("HewnSkinScale");
+				pose_skin_dialog->set_title(T("Skin Scale"));
+				HBoxContainer *row = memnew(HBoxContainer);
+				pose_skin_dialog->add_child(row);
+				for (int i = 0; i < 3; i++) {
+					Label *label = memnew(Label);
+					label->set_text(String::chr('X' + i));
+					row->add_child(label);
+					SpinBox *field = memnew(SpinBox);
+					field->set_min(0.001);
+					field->set_max(100);
+					field->set_allow_greater(true);
+					field->set_step(0.001);
+					field->set_custom_minimum_size(Vector2(96, 0) * EditorInterface::get_singleton()->get_editor_scale());
+					row->add_child(field);
+					pose_skin_fields[i] = field;
+				}
+				pose_skin_dialog->connect("confirmed", callable_mp(this, &HewnEditorPlugin::_pose_skin_scale).bind(false));
+				dock->pose_menu->add_child(pose_skin_dialog);
+			}
+			const Vector3 scale = s->call("get_bone_skin_scale", pose_sel.back());
+			for (int i = 0; i < 3; i++) {
+				pose_skin_fields[i]->set_value(scale[i]);
+			}
+			pose_skin_dialog->popup_centered();
+		} break;
+		case 64:
+			_pose_skin_scale(true);
+			break;
+		case 65:
+			_pose_adjust_skin();
+			break;
 		case 70: {
 			if (!pose_lib_dialog) {
 				pose_lib_dialog = memnew(ConfirmationDialog);
@@ -885,6 +931,49 @@ Marker3D *marker(const String &p_name, const Vector3 &p_at, float p_size) {
 }
 
 } // namespace
+
+void HewnEditorPlugin::_pose_skin_scale(bool p_reset) {
+	Skeleton3D *s = pose_skeleton();
+	if (!s || pose_sel.empty() || !s->has_method("get_bone_skin_scale")) {
+		return;
+	}
+	Vector3 scale(1, 1, 1);
+	if (!p_reset) {
+		for (int i = 0; i < 3; i++) {
+			pose_skin_fields[i]->apply();
+			scale[i] = pose_skin_fields[i]->get_value();
+		}
+	}
+	EditorUndoRedoManager *ur = get_undo_redo();
+	ur->create_action("Pose: Skin Scale", UndoRedo::MERGE_DISABLE, s);
+	for (int b : pose_sel) {
+		ur->add_do_method(s, "set_bone_skin_scale", b, scale);
+		ur->add_undo_method(s, "set_bone_skin_scale", b, s->call("get_bone_skin_scale", b));
+	}
+	ur->commit_action();
+}
+
+void HewnEditorPlugin::_pose_adjust_skin() {
+	Skeleton3D *s = pose_skeleton();
+	if (!s || !ClassDB::class_exists("BoneSpaceAdjuster3D")) {
+		return;
+	}
+	for (int i = 0; i < s->get_child_count(); i++) {
+		Node *child = s->get_child(i);
+		if (child->is_class("BoneSpaceAdjuster3D") && child->call("are_all_bones_using_bone_skin_scale")) {
+			toast(T("A skin scale adjuster already exists"));
+			return;
+		}
+	}
+	Node *adjuster = Object::cast_to<Node>(ClassDB::instantiate("BoneSpaceAdjuster3D"));
+	ERR_FAIL_NULL(adjuster);
+	adjuster->set_name("BoneSpaceAdjuster3D");
+	adjuster->call("set_use_bone_skin_scale_for_all_bones", true);
+	EditorUndoRedoManager *ur = get_undo_redo();
+	ur->create_action("Pose: Add Bone Space Adjuster", UndoRedo::MERGE_DISABLE, s);
+	add_under_skeleton(ur, s, adjuster);
+	ur->commit_action();
+}
 
 void HewnEditorPlugin::_pose_add_ik() {
 	Skeleton3D *s = pose_skeleton();
@@ -1033,6 +1122,9 @@ void HewnEditorPlugin::_pose_lib_save(const String &p_name) {
 		v.push_back(s->get_bone_pose_position(b));
 		v.push_back(s->get_bone_pose_rotation(b));
 		v.push_back(s->get_bone_pose_scale(b));
+		if (s->has_method("get_bone_skin_scale")) {
+			v.push_back(s->call("get_bone_skin_scale", b));
+		}
 		pose[s->get_bone_name(b)] = v;
 	}
 	const bool had = s->has_meta("hw_pose_library");
@@ -1244,6 +1336,7 @@ void HewnEditorPlugin::_pose_paste(bool p_flipped) {
 	struct Put {
 		int bone;
 		Vector3 pos, scale;
+		Variant skin_scale;
 		Quaternion rot;
 	};
 	std::vector<Put> puts;
@@ -1260,6 +1353,9 @@ void HewnEditorPlugin::_pose_paste(bool p_flipped) {
 		p.pos = v[0];
 		p.rot = v[1];
 		p.scale = v[2];
+		if (v.size() > 3 && s->has_method("get_bone_skin_scale")) {
+			p.skin_scale = v[3];
+		}
 		if (p_flipped) {
 			const int m = from >= 0 ? mirror_bone(s, from) : -1;
 			to = m >= 0 ? m : from;
@@ -1284,6 +1380,10 @@ void HewnEditorPlugin::_pose_paste(bool p_flipped) {
 		ur->add_do_property(s, prop(p.bone, "position"), p.pos);
 		ur->add_do_property(s, prop(p.bone, "rotation"), p.rot);
 		ur->add_do_property(s, prop(p.bone, "scale"), p.scale);
+		if (p.skin_scale.get_type() == Variant::VECTOR3) {
+			ur->add_do_method(s, "set_bone_skin_scale", p.bone, p.skin_scale);
+			ur->add_undo_method(s, "set_bone_skin_scale", p.bone, s->call("get_bone_skin_scale", p.bone));
+		}
 		ur->add_undo_property(s, prop(p.bone, "position"), s->get_bone_pose_position(p.bone));
 		ur->add_undo_property(s, prop(p.bone, "rotation"), s->get_bone_pose_rotation(p.bone));
 		ur->add_undo_property(s, prop(p.bone, "scale"), s->get_bone_pose_scale(p.bone));
@@ -1802,6 +1902,12 @@ void HewnDock::build_pose_bar() {
 	pm->add_item("Hide Unselected", 41, (Key)(KEY_MASK_SHIFT | KEY_H));
 	pm->add_item("Reveal", 42, (Key)(KEY_MASK_ALT | KEY_H));
 	pm->add_separator();
+	if (ClassDB::class_has_method("Skeleton3D", "get_bone_skin_scale")) {
+		pm->add_item("Skin Scale...", 63);
+		pm->add_item("Reset Skin Scale", 64);
+		pm->add_item("Add Bone Space Adjuster", 65);
+		pm->add_separator();
+	}
 	pm->add_item("Add IK (Two Bones)", 60);
 	pm->add_item("Add Look At", 61);
 	pm->add_item("Remove Constraints", 62);

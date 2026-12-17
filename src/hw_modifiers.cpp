@@ -1029,7 +1029,9 @@ void HewnArrayModifier::_bind_methods() {
 	HW_BIND(full_circle)
 	HW_BIND(sweep_angle)
 	HW_BIND(angular_distance)
-	HW_BIND(path)
+	// Resource owns get_path/set_path. Keep the serialized property named path.
+	ClassDB::bind_method(D_METHOD("set_curve_path", "value"), &HewnArrayModifier::set_path);
+	ClassDB::bind_method(D_METHOD("get_curve_path"), &HewnArrayModifier::get_path);
 	HW_BIND(distance)
 	HW_BIND(per_curve)
 	HW_BIND(world_uv)
@@ -1061,7 +1063,7 @@ void HewnArrayModifier::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "full_circle"), "set_full_circle", "get_full_circle");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sweep_angle", PROPERTY_HINT_RANGE, "-360,360,0.1,degrees"), "set_sweep_angle", "get_sweep_angle");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "angular_distance", PROPERTY_HINT_RANGE, "0.1,360,0.1,degrees"), "set_angular_distance", "get_angular_distance");
-	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "path", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Path3D"), "set_path", "get_path");
+	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "path", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Path3D"), "set_curve_path", "get_curve_path");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "distance", PROPERTY_HINT_RANGE, "0.001,100,0.001,or_greater,suffix:m"), "set_distance", "get_distance");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "per_curve"), "set_per_curve", "get_per_curve");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "world_uv"), "set_world_uv", "get_world_uv");

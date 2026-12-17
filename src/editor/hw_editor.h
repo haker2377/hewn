@@ -3044,6 +3044,10 @@ public:
 	void _pose_lib_apply(int p_index);
 	void _pose_lib_remove(int p_index);
 	void _on_pose_lib_ok();
+	ConfirmationDialog *pose_skin_dialog = nullptr;
+	SpinBox *pose_skin_fields[3] = {};
+	void _pose_skin_scale(bool p_reset);
+	void _pose_adjust_skin();
 	ConfirmationDialog *pose_lib_dialog = nullptr;
 	LineEdit *pose_lib_edit = nullptr;
 	void _draw_pose_onion(Control *p_overlay, Camera3D *p_cam, const std::vector<hw_bones::BoneShape> &p_bs);

@@ -2250,14 +2250,45 @@ void HewnQuadView::_draw_3d(HewnQuadPane *p) {
 
 // ================================================================== plugin
 
+bool HewnQuadPlugin::_has_main_screen() const {
+	return !ClassDB::class_has_integer_constant("EditorDock", "DOCK_SLOT_MAIN_SCREEN");
+}
+
+void HewnQuadPlugin::_dock_visibility() {
+	screen_visible = quad_dock && quad_dock->is_visible_in_tree();
+	if (view) {
+		view->shown(screen_visible);
+	}
+}
+
 void HewnQuadPlugin::_notification(int p_what) {
 	if (p_what == NOTIFICATION_ENTER_TREE) {
 		view = memnew(HewnQuadView);
 		view->setup(HewnEditorPlugin::singleton);
-		EditorInterface::get_singleton()->get_editor_main_screen()->add_child(view);
-		view->shown(false);
+		if (_has_main_screen()) {
+			EditorInterface::get_singleton()->get_editor_main_screen()->add_child(view);
+			view->shown(false);
+		} else {
+			// Main screens are docks since 4.8. Keep the 4.7 binary API.
+			quad_dock = memnew(EditorDock);
+			quad_dock->set_name("Quad");
+			quad_dock->set_title("Quad");
+			quad_dock->set_layout_key("HewnQuad");
+			quad_dock->set_dock_icon(_get_plugin_icon());
+			quad_dock->set_default_slot((EditorDock::DockSlot)ClassDB::class_get_integer_constant("EditorDock", "DOCK_SLOT_MAIN_SCREEN"));
+			quad_dock->set("available_layouts", ClassDB::class_get_integer_constant("EditorDock", "DOCK_LAYOUT_MAIN_SCREEN") | EditorDock::DOCK_LAYOUT_FLOATING);
+			quad_dock->add_child(view);
+			quad_dock->connect("visibility_changed", callable_mp(this, &HewnQuadPlugin::_dock_visibility));
+			add_dock(quad_dock);
+			_dock_visibility();
+		}
 	} else if (p_what == NOTIFICATION_EXIT_TREE) {
-		if (view) {
+		if (quad_dock) {
+			remove_dock(quad_dock);
+			quad_dock->queue_free();
+			quad_dock = nullptr;
+			view = nullptr;
+		} else if (view) {
 			view->queue_free();
 			view = nullptr;
 		}
@@ -2273,6 +2304,9 @@ Ref<Texture2D> HewnQuadPlugin::_get_plugin_icon() const {
 }
 
 void HewnQuadPlugin::_make_visible(bool p_visible) {
+	if (quad_dock) {
+		return;
+	}
 	screen_visible = p_visible;
 	if (view) {
 		view->plugin = HewnEditorPlugin::singleton; // (the Hewn plugin may have been switched on after this one)

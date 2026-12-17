@@ -19,7 +19,7 @@ func check(cond: bool, msg: String) -> void:
 
 
 func _enter_tree() -> void:
-	if OS.get_environment("HW_PROBE") == "1":
+	if OS.get_environment("HW_PROBE") == "1" or OS.get_environment("HW_SELFTEST") == "compat":
 		_probe.call_deferred()
 	elif OS.get_environment("HW_SELFTEST") == "1":
 		_run.call_deferred()
@@ -44,7 +44,8 @@ var _kept_window_size := Vector2i.ZERO
 
 func fix_window_size() -> void:
 	_kept_window_size = get_tree().root.size
-	get_tree().root.size = Vector2i(1024, 600) # (what the tests were laid out for)
+	# Main-screen docks in 4.8 take more horizontal space. Keep the 3D toolbar on one row.
+	get_tree().root.size = Vector2i(1366, 768) if ClassDB.class_has_integer_constant("EditorDock", "DOCK_SLOT_MAIN_SCREEN") else Vector2i(1024, 600)
 	# (a dialog left from the editor's start - "missing dependencies" of a test scene a run saved - takes every
 	# click and key: closed)
 	for w in get_tree().root.find_children("*", "Window", true, false):
@@ -96,6 +97,9 @@ func restore_window_size() -> void:
 
 # A short run of a few checks (HW_PROBE=1), for trying one thing without the whole self-test.
 func _probe() -> void:
+	const path := "res://tests/selftest_scene.tscn"
+	var existed := FileAccess.file_exists(path)
+	var original := FileAccess.get_file_as_bytes(path) if existed else PackedByteArray()
 	await frames(10)
 	await fix_window_size()
 	EditorInterface.set_main_screen_editor("3D")
@@ -115,10 +119,77 @@ func _probe() -> void:
 	get_tree().root.propagate_notification(NOTIFICATION_WM_MOUSE_ENTER)
 	get_tree().root.propagate_notification(NOTIFICATION_VP_MOUSE_ENTER)
 	await frames(2)
-	await _probe_body(scene)
+	if OS.get_environment("HW_SELFTEST") == "compat":
+		await _compatibility(scene)
+	else:
+		await _probe_body(scene)
 	restore_window_size()
+	if existed:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		file.store_buffer(original)
+		file.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("Hewn probe: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
+
+
+# HW_SELFTEST=compat exercises editor integration without screen coordinates.
+func _compatibility(scene: Node) -> void:
+	var magnet := godot_snap()
+	check(magnet != null, "3D snap shortcut found")
+	var arr := HewnArrayModifier.new()
+	arr.path = NodePath("../Path3D")
+	check(arr.path == NodePath("../Path3D"), "Array curve path is independent of the resource path")
+	EditorInterface.set_main_screen_editor("Quad")
+	await frames(5)
+	var quad := EditorInterface.get_base_control().find_child("HewnQuad", true, false) as Control
+	check(quad != null and quad.is_visible_in_tree() and quad.is_processing(), "Quad processes while visible")
+	if ClassDB.class_has_integer_constant("EditorDock", "DOCK_SLOT_MAIN_SCREEN") and quad:
+		var dock := quad.get_parent() as EditorDock
+		check(dock != null and (dock.available_layouts & EditorDock.DOCK_LAYOUT_FLOATING) != 0, "Quad can float")
+	EditorInterface.set_main_screen_editor("3D")
+	await frames(5)
+	check(quad != null and not quad.is_processing(), "Quad stops when hidden")
+	var sk := Skeleton3D.new()
+	scene.add_child(sk)
+	sk.owner = scene
+	sk.add_bone("Root")
+	await select_node(sk)
+	await key(KEY_TAB)
+	var base := EditorInterface.get_base_control()
+	var pm: PopupMenu = base.find_child("HewnPoseMenu", true, false).get_popup()
+	pm.id_pressed.emit(30)
+	var supported := sk.has_method("get_bone_skin_scale")
+	check((pm.get_item_index(63) >= 0) == supported, "Skin scale availability")
+	if supported:
+		pm.id_pressed.emit(63)
+		await frames(2)
+		var dlg := base.find_child("HewnSkinScale", true, false) as ConfirmationDialog
+		var fields := dlg.find_children("*", "SpinBox", true, false)
+		fields[0].value = 1.4
+		fields[2].value = 1.4
+		await frames(2)
+		dlg.confirmed.emit()
+		dlg.hide()
+		await frames(2)
+		var size := Vector3(1.4, 1, 1.4)
+		check(size.is_equal_approx(sk.call("get_bone_skin_scale", 0)), "Skin scale on the selected bone")
+		pm.id_pressed.emit(10)
+		pm.id_pressed.emit(64)
+		check(Vector3.ONE.is_equal_approx(sk.call("get_bone_skin_scale", 0)), "Reset skin scale")
+		pm.id_pressed.emit(11)
+		check(size.is_equal_approx(sk.call("get_bone_skin_scale", 0)), "Paste skin scale")
+		pm.id_pressed.emit(65)
+		await frames(2)
+		check(sk.has_node("BoneSpaceAdjuster3D") and sk.get_node("BoneSpaceAdjuster3D").call("are_all_bones_using_bone_skin_scale"), "Adjuster uses skin scale")
+		await undo(sk)
+		check(not sk.has_node("BoneSpaceAdjuster3D"), "Adjuster undone")
+	await key(KEY_TAB)
+	EditorInterface.get_selection().clear()
+	scene.remove_child(sk)
+	sk.queue_free()
+	await frames(2)
 
 
 func _probe_body(scene: Node) -> void:
@@ -600,6 +671,8 @@ func _r89(scene: Node) -> void:
 	check(sk != null and sk.get_bone_count() == 1 and rm != null and rm.is_visible_in_tree(), "Shift+A > Skeleton: one bone, Rigging on")
 	if sk == null:
 		return
+	if sk.has_method("set_bone_skin_scale"):
+		sk.call("set_bone_skin_scale", 0, Vector3(1.4, 1, 1.4))
 	# E: a bone from the root's tail, moved up by 0.5
 	await key(KEY_E)
 	await key(KEY_Y)
@@ -610,6 +683,8 @@ func _r89(scene: Node) -> void:
 	check(sk.get_bone_count() == 2 and sk.get_bone_parent(1) == 0 and sk.get_bone_rest(1).origin.distance_to(Vector3(0, 0.5, 0)) < 1e-3 and absf(float(lens.get(sk.get_bone_name(1), 0.0)) - 0.75) < 1e-3, "E Y 0.5: a bone from the tail, 0.75 long (%s, %s)" % [sk.get_bone_rest(1).origin if sk.get_bone_count() > 1 else null, lens])
 	await undo(sk)
 	check(sk.get_bone_count() == 1, "the extrude undone (%d)" % sk.get_bone_count())
+	if sk.has_method("get_bone_skin_scale"):
+		check(Vector3(1.4, 1, 1.4).is_equal_approx(sk.call("get_bone_skin_scale", 0)), "Rig undo preserves skin scale")
 	var ur := EditorInterface.get_editor_undo_redo()
 	ur.get_history_undo_redo(ur.get_object_history_id(sk)).redo()
 	await frames(2)
@@ -1746,6 +1821,10 @@ func _r81(scene: Node) -> void:
 	await button(cam.unproject_position(b.global_transform * b.get_face_center(ft)), MOUSE_BUTTON_RIGHT, true)
 	await button(cam.unproject_position(b.global_transform * b.get_face_center(ft)), MOUSE_BUTTON_RIGHT, false)
 	await frames(3)
+	var top := b.get_face_center(ft)
+	var side := b.get_face_center(fs)
+	var reach := top.distance_to(side) * 0.4
+	var handles := [top + b.get_face_normal(ft) * reach, side + b.get_face_normal(fs) * reach]
 	await menu_pick("Bridge Faces")
 	# 4 segments in its panel: the handles show; one dragged moves the bridge; Ctrl+Z puts it back, the panel stays
 	var lp := surf.find_child("HewnLastOperation", true, false)
@@ -1757,11 +1836,10 @@ func _r81(scene: Node) -> void:
 		seg.text_submitted.emit("4")
 		await frames(3)
 	var v_made := b.get_vertices()
-	# the handle: where the first face's middle was, out along its normal; found by trying near it
+	# Project the original handles, since the bridge changes the mesh bounds.
 	var hit := Vector2(-1, -1)
-	var c0 := b.global_transform * (b.get_aabb().get_center() + Vector3(0, b.get_aabb().size.y * 0.5, 0))
-	for k in range(1, 40):
-		var p := cam.unproject_position(c0 + Vector3(0, 0.05 * k, 0))
+	for handle in handles:
+		var p := cam.unproject_position(b.global_transform * handle)
 		var vs_before := b.get_vertices()
 		await drag(p, p + Vector2(30, 0))
 		if b.get_vertices() != vs_before:
@@ -2584,10 +2662,10 @@ func gizmo_k() -> float:
 
 
 func godot_snap() -> Button:
-	var magnet := EditorInterface.get_editor_theme().get_icon("Snap", "EditorIcons")
+	var magnet := EditorInterface.get_editor_settings().get_shortcut("spatial_editor/snap")
 	var bar := EditorInterface.get_base_control().find_child("HewnToolbar", true, false)
 	for b in bar.get_parent().find_children("*", "Button", true, false):
-		if b.toggle_mode and b.icon == magnet:
+		if magnet != null and b.toggle_mode and b.shortcut == magnet:
 			return b
 	return null
 
@@ -3349,6 +3427,10 @@ func _run() -> void:
 	# Shift+Tab toggles snapping
 	var magnet := godot_snap()
 	check(magnet != null, "found Godot's snap button")
+	if magnet == null:
+		restore_window_size()
+		get_tree().quit(1)
+		return
 	var was_on := magnet.button_pressed
 	await key(KEY_TAB, true)
 	check(magnet.button_pressed != was_on, "Shift+Tab toggles snapping")
@@ -8105,11 +8187,11 @@ func _run() -> void:
 	r51_es.notify_property_list_changed()
 	r51_es.emit_signal("settings_changed")
 	await frames(4)
-	check(EditorInterface.get_editor_main_screen().find_child("HewnQuad", true, false) == null, "Quad View off: no Quad screen")
+	check(EditorInterface.get_base_control().find_child("HewnQuad", true, false) == null, "Quad View off: no Quad screen")
 	r51_es.set_setting("hewn/interface/quad_view", true)
 	r51_es.emit_signal("settings_changed")
 	await frames(4)
-	check(EditorInterface.get_editor_main_screen().find_child("HewnQuad", true, false) != null, "Quad View on: the Quad screen is back")
+	check(EditorInterface.get_base_control().find_child("HewnQuad", true, false) != null, "Quad View on: the Quad screen is back")
 	r51_es.set_setting("hewn/interface/quad_view", r51_was if r51_was != null else true)
 	var r50_w := HewnMesh3D.new()
 	r50_w.name = "R50World"
@@ -9592,7 +9674,7 @@ func _run() -> void:
 	EditorInterface.get_selection().clear()
 	EditorInterface.set_main_screen_editor("Quad")
 	await frames(10)
-	var quad: Control = EditorInterface.get_editor_main_screen().find_child("HewnQuad", true, false)
+	var quad: Control = EditorInterface.get_base_control().find_child("HewnQuad", true, false)
 	check(quad != null and quad.is_visible_in_tree(), "Quad screen opens next to 2D / 3D")
 	if quad:
 		var q_top: Control = quad.find_child("Pane1", true, false)
@@ -9675,10 +9757,10 @@ func _run() -> void:
 	EditorInterface.get_base_control().add_child(self)
 	EditorInterface.set_plugin_enabled("hewn", false)
 	await frames(6)
-	check(EditorInterface.get_editor_main_screen().find_child("HewnQuad", true, false) == null and EditorInterface.get_base_control().find_child("HewnUV", true, false) == null, "Hewn off in Project Settings > Plugins: no docks, no Quad screen")
+	check(EditorInterface.get_base_control().find_child("HewnQuad", true, false) == null and EditorInterface.get_base_control().find_child("HewnUV", true, false) == null, "Hewn off in Project Settings > Plugins: no docks, no Quad screen")
 	EditorInterface.set_plugin_enabled("hewn", true)
 	await frames(6)
-	check(EditorInterface.get_editor_main_screen().find_child("HewnQuad", true, false) != null and EditorInterface.get_base_control().find_child("HewnUV", true, false) != null, "Hewn on again: the docks and the Quad screen are back")
+	check(EditorInterface.get_base_control().find_child("HewnQuad", true, false) != null and EditorInterface.get_base_control().find_child("HewnUV", true, false) != null, "Hewn on again: the docks and the Quad screen are back")
 
 	# (the texture drops made a material for the test image: removed at the end, a rescan in between upsets the tests)
 	for r42_file in ["res://materials/hw_selftest_tex.tres", "res://materials/hw_selftest_tex.tres.uid"]:

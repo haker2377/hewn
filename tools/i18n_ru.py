@@ -2889,6 +2889,11 @@ RU = {
     'Edit Frame Shape': 'Форма рамки',
     'Hewn: Frame Shape': 'Hewn: форма рамки',
     "The frame's cross section drawn as a curve (the frame on, its profile Custom)": 'Сечение рамки кривой (рамка включается, её профиль — свой)',
+    'Skin Scale': 'Масштаб скина',
+    'Skin Scale...': 'Масштаб скина...',
+    'Reset Skin Scale': 'Сбросить масштаб скина',
+    'Add Bone Space Adjuster': 'Добавить подстройку суставов',
+    'A skin scale adjuster already exists': 'Подстройка суставов уже включена',
 }
 
 # Names in the inspector only (where the same English word means something else in our panels).

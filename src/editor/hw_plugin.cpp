@@ -863,13 +863,13 @@ void HewnEditorPlugin::toggle_edit_mode() {
 
 // The plugin snaps when Godot's own snap (magnet) toggle of the 3D toolbar is on.
 void HewnEditorPlugin::_find_godot_snap(Node *p_row) {
-	Ref<Texture2D> magnet = EditorInterface::get_singleton()->get_editor_theme()->get_icon("Snap", "EditorIcons");
+	Ref<Shortcut> snap = EditorInterface::get_singleton()->get_editor_settings()->get_shortcut("spatial_editor/snap");
 	std::vector<Node *> stack = { p_row };
 	while (!stack.empty()) {
 		Node *x = stack.back();
 		stack.pop_back();
 		Button *b = Object::cast_to<Button>(x);
-		if (b && b->is_toggle_mode() && b->get_button_icon() == magnet) {
+		if (b && b->is_toggle_mode() && snap.is_valid() && b->get_shortcut() == snap) {
 			dock->snap_enabled = b;
 			return;
 		}

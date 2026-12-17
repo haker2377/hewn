@@ -246,6 +246,9 @@ Array HewnEditorPlugin::rig_snapshot(Skeleton3D *s, bool p_meshes) const {
 		e.push_back(s->get_bone_pose_position(b));
 		e.push_back(s->get_bone_pose_rotation(b));
 		e.push_back(s->get_bone_pose_scale(b));
+		if (s->has_method("get_bone_skin_scale")) {
+			e.push_back(s->call("get_bone_skin_scale", b));
+		}
 		snap.push_back(e);
 	}
 	Dictionary extra;
@@ -318,6 +321,9 @@ void HewnEditorPlugin::_rig_restore(Object *p_skel, const Array &p_snap) {
 		s->set_bone_pose_position(b, e[3]);
 		s->set_bone_pose_rotation(b, e[4]);
 		s->set_bone_pose_scale(b, e[5]);
+		if (e.size() > 6) {
+			s->call("set_bone_skin_scale", b, e[6]);
+		}
 	}
 	const Dictionary extra = p_snap[1 + n];
 	if (extra.has("lengths")) {
@@ -819,7 +825,7 @@ void HewnEditorPlugin::_rig_delete() {
 		String name;
 		int parent;
 		Transform3D g;
-		Vector3 pp, ps;
+		Vector3 pp, ps, skin_scale;
 		Quaternion pr;
 		bool at_rest;
 	};
@@ -836,6 +842,9 @@ void HewnEditorPlugin::_rig_delete() {
 		e.pp = rb.pp[b];
 		e.pr = rb.pr[b];
 		e.ps = rb.ps[b];
+		if (s->has_method("get_bone_skin_scale")) {
+			e.skin_scale = s->call("get_bone_skin_scale", b);
+		}
 		e.at_rest = rb.pp[b].is_equal_approx(rb.local[b].origin) && std::fabs(rb.pr[b].dot(rb.local[b].basis.get_rotation_quaternion())) > 0.99999f;
 		keep.push_back(e);
 	}
@@ -860,6 +869,9 @@ void HewnEditorPlugin::_rig_delete() {
 		s->set_bone_pose_position(i, keep[i].at_rest ? local.origin : keep[i].pp);
 		s->set_bone_pose_rotation(i, keep[i].at_rest ? local.basis.get_rotation_quaternion() : keep[i].pr);
 		s->set_bone_pose_scale(i, keep[i].at_rest ? local.basis.get_scale() : keep[i].ps);
+		if (s->has_method("set_bone_skin_scale")) {
+			s->call("set_bone_skin_scale", i, keep[i].skin_scale);
+		}
 	}
 	if (s->has_meta("hw_bone_lengths")) {
 		Dictionary lens = Dictionary(s->get_meta("hw_bone_lengths")).duplicate();

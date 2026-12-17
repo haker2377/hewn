@@ -1393,6 +1393,9 @@ The bones at the keys around: before - red, after - blue.
 
 ### Constraints
 
+In Godot 4.8, Pose -> Skin Scale sets X / Y / Z for the selected bones.
+Add Bone Space Adjuster moves child joints to follow the scaled skin.
+
 The Pose menu:
 - "Add IK (Two Bones)" - on a hand or a foot, the Target and Pole markers move the chain;
 - "Add Look At" - the bone looks at the Target marker;
@@ -1565,6 +1568,8 @@ them can be fixed from there.
 Shows what takes the room in the saved scene.
 
 ## Quad View
+
+In Godot 4.8, right-click the Quad tab to move it to a separate window.
 
 A tab next to 2D / 3D. The 3D view at the top left, the others from the top, the front and the side.
 
