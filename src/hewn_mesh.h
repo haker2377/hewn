@@ -513,6 +513,13 @@ public:
 	std::vector<Vector3> uv_lock_pos;
 	std::vector<std::vector<int>> uv_lock_faces;
 	std::vector<std::vector<Vector2>> uv_lock_uvs;
+	struct LockedProjection {
+		hewn::UVParams params;
+		int group;
+		bool manual;
+		std::vector<Vector2> uv;
+	};
+	std::unordered_map<int, LockedProjection> uv_lock_originals;
 	void _uv_lock_apply();
 	// H in edit mode: hidden faces are left out of what is shown (and picked) while the editor
 	// edits the mesh (set_hiding_faces); the game and object mode show them.

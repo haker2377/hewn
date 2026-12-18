@@ -869,6 +869,8 @@ func _run() -> void:
 	check(r28_same, "UV lock: the moved face keeps its UVs (%s -> %s)" % [r28_uv0, r28_uv1])
 	r28c.free()
 
+	_test_locked_drag()
+
 	# --- cuts on rooms: a door with an alcove, a corridor between cut_two rooms
 	var cut_room := make(1)
 	for cut_pn in ["width", "height", "depth"]:
@@ -1710,6 +1712,36 @@ func _test_new_tools() -> void:
 	ps.set_state(st2)
 	check(absf(analyze(ps).volume - 1.5) < 1e-4, "poly shape state restore")
 	ps.free()
+
+
+func _test_locked_drag() -> void:
+	# A snapped drag can return to zero several times before the mouse is released.
+	var locked := make(1)
+	var initial := locked.get_vertices()
+	var before := locked.get_state()
+	var original_uvs := []
+	var top := -1
+	for f in locked.get_face_count():
+		original_uvs.append(locked.get_face_uvs(f))
+		if locked.get_face_normal(f).y > 0.9:
+			top = f
+	locked.uv_lock_begin()
+	for step in [0.25, 0.0, -0.25, 0.0]:
+		var positions := initial.duplicate()
+		for v in locked.get_face(top):
+			positions[v].y += step
+		locked.set_vertices(positions, true)
+		var unchanged := true
+		for f in locked.get_face_count():
+			var coords := locked.get_face_uvs(f)
+			for i in coords.size():
+				unchanged = unchanged and coords[i].is_equal_approx(original_uvs[f][i])
+		check(unchanged, "UV lock during drag at Y offset %s" % step)
+	var after := locked.get_state()
+	for k in ["face_uvs", "face_flags", "face_uv_groups", "face_uv_params"]:
+		check(before[k] == after[k], "UV lock restores %s before release" % k)
+	locked.uv_lock_end()
+	locked.free()
 
 
 # Texture tools (edit_uvs works in texture tiles).

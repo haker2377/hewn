@@ -978,6 +978,7 @@ void HewnMesh3D::commit_interactive() {
 
 void HewnMesh3D::uv_lock_begin() {
 	uv_lock_on = true;
+	uv_lock_originals.clear();
 	uv_lock_pos = data.pos;
 	uv_lock_faces.clear();
 	for (const hewn::Face &F : data.faces) {
@@ -988,6 +989,7 @@ void HewnMesh3D::uv_lock_begin() {
 
 void HewnMesh3D::uv_lock_end() {
 	uv_lock_on = false;
+	uv_lock_originals.clear();
 	uv_lock_pos.clear();
 	uv_lock_faces.clear();
 	uv_lock_uvs.clear();
@@ -999,7 +1001,7 @@ void HewnMesh3D::_uv_lock_apply() {
 	}
 	const Transform3D xf = uv_transform();
 	for (int f = 0; f < (int)data.faces.size(); f++) {
-		const hewn::Face &F = data.faces[f];
+		hewn::Face &F = data.faces[f];
 		if (F.v != uv_lock_faces[f] || f >= (int)uv_lock_uvs.size()) {
 			continue;
 		}
@@ -1007,8 +1009,20 @@ void HewnMesh3D::_uv_lock_apply() {
 		for (int v : F.v) {
 			moved = moved || v >= (int)uv_lock_pos.size() || !data.pos[v].is_equal_approx(uv_lock_pos[v]);
 		}
+		// A drag can return to zero before release. Undo the previous preview's UV fit
+		// exactly, including manual mapping and projection groups.
 		if (moved) {
-			hewn::set_face_uvs(data, f, xf, uv_lock_uvs[f]); // (back to the tile settings when it only moved or turned)
+			auto entry = uv_lock_originals.try_emplace(f);
+			if (entry.second) {
+				entry.first->second = { F.uvp, F.uv_group, F.manual_uv, F.uv };
+			}
+			hewn::set_face_uvs(data, f, xf, uv_lock_uvs[f]);
+		} else if (auto it = uv_lock_originals.find(f); it != uv_lock_originals.end()) {
+			F.uvp = it->second.params;
+			F.uv_group = it->second.group;
+			F.manual_uv = it->second.manual;
+			F.uv = std::move(it->second.uv);
+			uv_lock_originals.erase(it);
 		}
 	}
 }
