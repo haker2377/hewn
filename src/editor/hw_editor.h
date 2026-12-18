@@ -2291,7 +2291,7 @@ private:
 	hewn::Mesh push_orig; // the mesh as it was when the drag began
 	hewn::Selection push_sel; // and its selection
 	int push_plane_face = -1; // the dragged face in push_source when it moves as a plane
-	bool push_direct = true; // (pressed on the face itself, not beside the mesh)
+	Ref<InputEventMouseButton> push_click; // original press held until a drag starts or the click is released
 	ObjectID push_block_node;
 	hewn::Mesh push_source;
 	bool push_planes = false; // a convex block: the face moves as a plane, the block made again from its planes

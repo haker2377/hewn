@@ -413,6 +413,7 @@ int32_t HewnEditorPlugin::_face_push_input(Camera3D *p_cam, const Ref<InputEvent
 	if (push_state == 1) {
 		// pressed on a face with Shift: a drag pushes it, a click selects as Shift+click does
 		if (mm.is_valid() && mm->get_position().distance_to(push_press) > 4.0f && n) {
+			push_click.unref();
 			const hewn::Mesh &m = n->get_data();
 			if (push_face < 0 || push_face >= (int)m.faces.size()) {
 				push_state = 0;
@@ -485,10 +486,16 @@ int32_t HewnEditorPlugin::_face_push_input(Camera3D *p_cam, const Ref<InputEvent
 		if (mb.is_valid() && !mb->is_pressed() && mb->get_button_index() == MOUSE_BUTTON_LEFT) {
 			push_state = 0;
 			if (mode == MODE_OBJECT) {
-				// Godot's Shift+click on a selected object: it leaves the selection
-				if (Node *x = Object::cast_to<Node>(ObjectDB::get_instance(push_node)); x && !push_block && push_direct) {
-					EditorInterface::get_singleton()->get_selection()->remove_node(x);
+				// The nearest pushable face may belong to a different object than the one under
+				// the pointer. Let the viewport pick normally, then pass the real release through.
+				if (!push_block && push_click.is_valid()) {
+					if (Control *surface = _surface_for(p_cam)) {
+						surface->emit_signal("gui_input", push_click);
+						push_click.unref();
+						return AFTER_GUI_INPUT_PASS;
+					}
 				}
+				push_click.unref();
 			} else {
 				if (n && n != get_edited() && is_edited_mesh(n)) {
 					_set_active_mesh(n);
@@ -499,6 +506,9 @@ int32_t HewnEditorPlugin::_face_push_input(Camera3D *p_cam, const Ref<InputEvent
 			return AFTER_GUI_INPUT_STOP;
 		}
 		return mm.is_valid() ? AFTER_GUI_INPUT_STOP : -1;
+	}
+	if (mb.is_valid() && mb == push_click) {
+		return AFTER_GUI_INPUT_PASS; // the deferred press above
 	}
 	// Shift held: the face under the mouse outlined
 	if (mm.is_valid()) {
@@ -521,14 +531,7 @@ int32_t HewnEditorPlugin::_face_push_input(Camera3D *p_cam, const Ref<InputEvent
 			push_face = face;
 			push_origin = hit;
 			push_press = mb->get_position();
-			{
-				// (taken by the outline, off the mesh: a click there is no click on the object)
-				Vector3 o, d;
-				_ray(p_cam, mb->get_position(), o, d);
-				float t;
-				HewnMesh3D *pm = Object::cast_to<HewnMesh3D>(ObjectDB::get_instance(node));
-				push_direct = pm && raycast_node(pm, o, d, t, nullptr, false) >= 0;
-			}
+			push_click = mb;
 			push_block = mb->is_ctrl_pressed() || mb->is_meta_pressed(); // Ctrl+Shift: a new block on the face
 			push_state = 1;
 			return AFTER_GUI_INPUT_STOP;
