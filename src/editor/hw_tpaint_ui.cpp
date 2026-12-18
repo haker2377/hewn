@@ -29,6 +29,7 @@
 #include <godot_cpp/classes/theme.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/v_box_container.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 
 #include <cmath>
 
@@ -37,9 +38,18 @@ using namespace hw_editor;
 
 // ------------------------------------------------------------------ input
 
+// After camera navigation the previous hit may project far outside the viewport.
+static Vector2 line_origin(Camera3D *cam, Vector2 press, Vector2 cursor, bool has_anchor, Vector3 anchor) {
+	if (press.distance_squared_to(cursor) >= 16 || !has_anchor || cam->is_position_behind(anchor)) {
+		return press;
+	}
+	const Vector2 projected = cam->unproject_position(anchor);
+	return cam->get_viewport()->get_visible_rect().has_point(projected) ? projected : press;
+}
+
 void HewnEditorPlugin::_tp_wheel(const Ref<InputEventMouseButton> &mb) {
 	const float f = mb->get_button_index() == MOUSE_BUTTON_WHEEL_UP ? 1.1f : 1.0f / 1.1f;
-	if (mb->is_shift_pressed() && tp_tool <= 3) {
+	if ((mb->is_ctrl_pressed() || mb->is_meta_pressed()) && tp_tool <= 3) {
 		tp_strength = CLAMP(tp_strength * f, 0.01f, 1.0f);
 	} else if (tp_tool <= 2) {
 		tp_radius = CLAMP(tp_radius * f, 1.0f, 2000.0f);
@@ -61,6 +71,15 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 	Ref<InputEventKey> k = p_event;
 	Ref<InputEventMouseButton> mb = p_event;
 	Ref<InputEventMouseMotion> mm = p_event;
+	if (tp_line && ((k.is_valid() && k->is_pressed() && key_code(k) == KEY_ESCAPE) ||
+			(mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MOUSE_BUTTON_RIGHT))) {
+		tp_line = false;
+		update_overlays();
+		return AFTER_GUI_INPUT_STOP;
+	}
+	if (tp_line && k.is_valid()) {
+		return AFTER_GUI_INPUT_STOP;
+	}
 	if (tp_new_pending) {
 		if ((k.is_valid() && k->is_pressed() && key_code(k) == KEY_ESCAPE) ||
 				(mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MOUSE_BUTTON_RIGHT)) {
@@ -152,7 +171,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 		tp_tilt = mm->get_tilt();
 		tp_speed = mm->get_velocity().length();
 	}
-	// the stencil moved (Alt+drag), scaled (Alt+Shift+drag), turned (Alt+Ctrl+drag)
+	// the stencil moved (Alt+RMB), scaled (Alt+Shift+RMB), turned (Alt+Ctrl+RMB)
 	if (tp_stencil_drag) {
 		if (mm.is_valid()) {
 			mouse_pos = mm->get_position();
@@ -167,15 +186,19 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			update_overlays();
 			return AFTER_GUI_INPUT_STOP;
 		}
-		if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_LEFT && !mb->is_pressed()) {
+		if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_RIGHT && !mb->is_pressed()) {
 			tp_stencil_drag = 0;
 			update_overlays();
 		}
 		return AFTER_GUI_INPUT_STOP;
 	}
-	// Shift+drag: the radius (Ctrl+Shift: the strength), the circle where the drag began
+	// Keep the ring at the start of the drag. Ctrl without movement samples the color.
 	if (tp_resizing) {
 		if (mm.is_valid()) {
+			if (tp_pick_pending && mm->get_position().distance_squared_to(tp_resize_at) < 16) {
+				return AFTER_GUI_INPUT_STOP;
+			}
+			tp_pick_pending = false;
 			const float dx = mm->get_position().x - tp_resize_at.x;
 			if (tp_resize_strength) {
 				tp_strength = CLAMP(tp_resize_s0 + dx / 300.0f, 0.01f, 1.0f);
@@ -189,6 +212,10 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 		}
 		if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_LEFT && !mb->is_pressed()) {
 			tp_resizing = false;
+			if (tp_pick_pending && _tp_prepare(false)) {
+				_tp_pick(p_cam, tp_resize_at, false);
+			}
+			tp_pick_pending = false;
 			Input::get_singleton()->set_mouse_mode(Input::MOUSE_MODE_VISIBLE);
 			if (Control *surface = _surface_for(p_cam)) {
 				Input::get_singleton()->warp_mouse(surface->get_global_rect().position + tp_resize_at);
@@ -198,21 +225,45 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 		}
 		return AFTER_GUI_INPUT_STOP;
 	}
-	if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_LEFT && mb->is_pressed()) {
-		mouse_pos = mb->get_position();
-		const bool ctrl = mb->is_ctrl_pressed() || mb->is_meta_pressed(), shift = mb->is_shift_pressed(), alt = mb->is_alt_pressed();
-		if (alt && stencil_on) {
-			tp_stencil_drag = shift ? 2 : ctrl ? 3 : 1;
-			tp_stencil_from = mouse_pos;
-			tp_stencil_pos0 = tp_stencil_pos;
-			tp_stencil_scale0 = tp_stencil_scale;
-			tp_stencil_angle0 = tp_stencil_angle;
+	if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_RIGHT && mb->is_pressed() && mb->is_alt_pressed() && stencil_on) {
+		tp_stencil_drag = mb->is_shift_pressed() ? 2 : (mb->is_ctrl_pressed() || mb->is_meta_pressed()) ? 3 : 1;
+		tp_stencil_from = mb->get_position();
+		tp_stencil_pos0 = tp_stencil_pos;
+		tp_stencil_scale0 = tp_stencil_scale;
+		tp_stencil_angle0 = tp_stencil_angle;
+		return AFTER_GUI_INPUT_STOP;
+	}
+	if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_RIGHT) {
+		update_overlays();
+		return AFTER_GUI_INPUT_PASS;
+	}
+	bool line_commit = false;
+	Vector2 start;
+	if (tp_line) {
+		if (mm.is_valid()) {
+			mouse_pos = mm->get_position();
+			update_overlays();
+		}
+		if (mb.is_null() || mb->get_button_index() != MOUSE_BUTTON_LEFT || mb->is_pressed()) {
 			return AFTER_GUI_INPUT_STOP;
 		}
-		if (alt) {
-			return AFTER_GUI_INPUT_PASS;
+		tp_line = false;
+		line_commit = true;
+		start = line_origin(p_cam, tp_line_from, mb->get_position(), tp_has_anchor, tp_anchor);
+		update_overlays();
+	}
+	if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_LEFT && (mb->is_pressed() || line_commit)) {
+		mouse_pos = mb->get_position();
+		const bool ctrl = !line_commit && (mb->is_ctrl_pressed() || mb->is_meta_pressed()), shift = !line_commit && mb->is_shift_pressed();
+		if (!line_commit && mb->is_alt_pressed()) {
+			if (tp_tool <= 2 || tp_tool == 5) {
+				tp_line = true;
+				tp_line_from = mouse_pos;
+			}
+			return AFTER_GUI_INPUT_STOP;
 		}
-		if (shift && (tp_tool <= 2)) {
+		if (((shift || ctrl) && tp_tool <= 2) || (ctrl && tp_tool == 3)) {
+			tp_pick_pending = ctrl && !shift;
 			tp_resize_strength = ctrl;
 			tp_resizing = true;
 			tp_resize_at = mouse_pos;
@@ -225,7 +276,10 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			return AFTER_GUI_INPUT_STOP;
 		}
 		const bool paint = tp_tool != 4 && !ctrl;
-		const int surface = _tp_surface_at(p_cam, mouse_pos);
+		int surface = _tp_surface_at(p_cam, mouse_pos);
+		if (line_commit && surface < 0) {
+			surface = _tp_surface_at(p_cam, start);
+		}
 		if (surface < 0 && (tp_tool >= 3 || !paint)) {
 			return AFTER_GUI_INPUT_STOP;
 		}
@@ -252,18 +306,33 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 		tp_painting = true;
 		tp_moved = false;
 		tp_stroke.clear();
-		tp_last = mouse_pos;
+		tp_last = line_commit ? start : mouse_pos;
 		tp_left = 0.0f;
+		tp_seed = (uint32_t)Time::get_singleton()->get_ticks_usec();
+		if (line_commit) {
+			tp_moved = true;
+			if (tp_tool == 5) {
+				_tp_pencil_segment(p_cam, start, mouse_pos);
+			} else if (start.distance_squared_to(mouse_pos) < 1e-6f) {
+				_tp_dab(start, 1.0f, Vector2());
+			} else {
+				_tp_stroke_to(mouse_pos);
+			}
+			_tp_anchor(p_cam, mouse_pos);
+			_tp_stroke_end();
+			update_overlays();
+			return AFTER_GUI_INPUT_STOP;
+		}
 		if (tp_tool == 5) {
 			_tp_pencil(p_cam, mouse_pos);
 			tp_moved = true;
 			update_overlays();
 		}
-		tp_seed = (uint32_t)Time::get_singleton()->get_ticks_usec();
 		return AFTER_GUI_INPUT_STOP;
 	}
 	if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_LEFT && !mb->is_pressed()) {
 		if (tp_painting) {
+			_tp_anchor(p_cam, tp_last);
 			_tp_stroke_end();
 			update_overlays();
 		}
@@ -272,10 +341,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 	if (mm.is_valid()) {
 		mouse_pos = mm->get_position();
 		if (tp_painting && tp_tool == 5) {
-			const int steps = CLAMP((int)Math::ceil(mouse_pos.distance_to(tp_last)), 1, 4096);
-			for (int i = 1; i <= steps; i++) {
-				_tp_pencil(p_cam, tp_last.lerp(mouse_pos, (float)i / steps));
-			}
+			_tp_pencil_segment(p_cam, tp_last, mouse_pos);
 			tp_last = mouse_pos;
 		} else if (tp_painting) {
 			if (!tp_moved) {
@@ -325,7 +391,13 @@ void HewnEditorPlugin::_draw_tpaint(Control *p_overlay, Camera3D *p_cam) {
 		}
 	}
 	// the brush
-	if (tp_tool <= 2 && !tp_stencil_drag) {
+	if (tp_line) {
+		const Vector2 from = line_origin(p_cam, tp_line_from, mouse_pos, tp_has_anchor, tp_anchor);
+		p_overlay->draw_line(from, mouse_pos, Color(0, 0, 0, 0.7f), 3 * es, true);
+		p_overlay->draw_line(from, mouse_pos, Color(1, 1, 1, 0.95f), es, true);
+	}
+	if (tp_tool <= 2 && !tp_stencil_drag && !Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) &&
+			Input::get_singleton()->get_mouse_mode() != Input::MOUSE_MODE_CAPTURED) {
 		const Vector2 at = tp_resizing ? tp_resize_at : mouse_pos;
 		const Color ring = tp_tool == 1 ? Color(1.0f, 0.55f, 0.55f, 0.9f) : tp_tool == 2 ? Color(0.6f, 0.85f, 1.0f, 0.9f) : Color(1, 1, 1, 0.9f);
 		p_overlay->draw_arc(at, tp_radius + 1.0f, 0.0f, (float)Math::TAU, 64, Color(0, 0, 0, 0.6f), 1.0f, true);
@@ -650,11 +722,8 @@ void HewnDock::build_tpaint_bar() {
 	rs->set_tooltip_text("Black and white (D)");
 	rs->set_theme_type_variation("FlatMenuButton");
 	rs->connect("pressed", callable_mp(this, &HewnDock::_on_tp_reset));
-	HBoxContainer *colors = memnew(HBoxContainer);
-	cb->add_child(colors);
-	tp_blocks.emplace_back(colors, draw | fill | pencil);
-	colors->add_child(rs);
-	palette_button(colors, "TPPalette");
+	cb->add_child(rs);
+	palette_button(cb, "TPPalette");
 	HBoxContainer *br = row2(brush);
 	label(br, T("Radius"));
 	tp_radius_field = field(br, 1, 2000, 1, 30, "Brush radius (pixels)", true);
@@ -712,12 +781,24 @@ void HewnDock::build_tpaint_bar() {
 	label(sg, T("Random strength (%)"));
 	tp_rand_strength = field(sg, 0, 100, 1, 0, "", true);
 	HBoxContainer *region = row2(fill);
-	tp_region = option(region, { T("Polygon (triangle)"), T("Face"), T("UV Island"), T("Linked Geometry"), T("Shared Vertices") }, "");
+	tp_region = option(region, { T("Triangle"), T("Face"), T("UV Island"), T("Linked Geometry"), T("By Color") }, "");
 	tp_region->set_name("TPRegion");
 	tp_region->select(TP_ISLAND);
+	tp_region->connect("item_selected", callable_mp(this, &HewnDock::_on_tp_changed).unbind(1));
+	region = row2(fill);
+	tp_pad_box = Object::cast_to<Control>(region->get_parent());
 	label(region, T("Padding"));
 	tp_padding = field(region, 0, 16, 1, 0, T("Extend fill beyond the UV boundary (pixels)"), true);
 	tp_padding->set_name("TPPadding");
+	HBoxContainer *flood = row2(fill);
+	tp_flood_box = Object::cast_to<Control>(flood->get_parent());
+	label(flood, T("Threshold"));
+	tp_threshold = field(flood, 0, 255, 1, 0, T("Maximum difference per channel (0-255)"), true);
+	tp_threshold->set_name("TPThreshold");
+	tp_contiguous = check(flood, T("Contiguous"), true);
+	tp_contiguous->set_name("TPContiguous");
+	tp_include_alpha = check(flood, T("Include Alpha"), true);
+	tp_antialias = check(flood, T("Anti-aliasing"), false);
 	HBoxContainer *bb = row2(draw);
 	tp_blend = option(bb, { "Mix", "Add", "Subtract", "Multiply", "Lighten", "Darken" }, "");
 	tp_blend->set_name("TPBlend");
@@ -727,7 +808,7 @@ void HewnDock::build_tpaint_bar() {
 	tp_stencil_btn->set_flat(true);
 	tp_stencil_btn->set_toggle_mode(true);
 	tp_stencil_btn->set_button_icon(icon("tp_stencil"));
-	tp_stencil_btn->set_tooltip_text("Stencil: a picture over the view, painted onto the mesh where the brush goes (Alt+drag: move, Alt+Shift+drag: scale, Alt+Ctrl+drag: turn)");
+	tp_stencil_btn->set_tooltip_text("Stencil: a picture over the view, painted onto the mesh where the brush goes (Alt+RMB: move, Alt+Shift+RMB: scale, Alt+Ctrl+RMB: turn)");
 	tp_stencil_btn->set_name("TPStencilOn");
 	tp_stencil_btn->set_theme_type_variation("FlatMenuButton");
 	tp_stencil_btn->connect("toggled", callable_mp(this, &HewnDock::_on_tp_changed).unbind(1));
@@ -750,6 +831,11 @@ void HewnDock::sync_tpaint_bar() {
 	}
 	for (const auto &block : tp_blocks) {
 		block.first->set_visible(on && (block.second & (1 << plugin->tp_tool)));
+	}
+	if (on && plugin->tp_tool == 3 && tp_region) {
+		const bool by_color = tp_region->get_selected() == TP_COLOR;
+		tp_flood_box->set_visible(by_color);
+		tp_pad_box->set_visible(!by_color);
 	}
 	if (tp_uv && tp_into) {
 		tp_uv->set_visible(tp_into->get_selected() == 1); // (the albedo: UV1 only)

@@ -1420,6 +1420,7 @@ void HewnUVCanvas::_show_pack_panel() {
 		density_check->connect("toggled", callable_mp(this, &HewnUVCanvas::_on_pack_toggle));
 		row("Pixel Density", density_check);
 		density_field = memnew(SpinBox);
+		density_field->set_name("UVPackPixels");
 		density_field->set_min(1);
 		density_field->set_max(65536);
 		density_field->set_step(1);
@@ -1468,12 +1469,15 @@ void HewnUVCanvas::_on_pack_option(double p_unused) {
 	// (the last pack taken back, packed again with these)
 	EditorUndoRedoManager *ur = plugin->get_undo_redo();
 	UndoRedo *h = ur->get_history_undo_redo(ur->get_object_history_id(n));
-	if (!h || (int64_t)h->get_version() != pack_version) {
+	if (!h || (int64_t)h->get_version() != pack_version || pack_mesh != n->get_instance_id() ||
+			h->get_current_action_name() != "Hewn: Pack UV Islands") {
 		pack_panel->hide();
 		return;
 	}
 	const std::set<uint64_t> keep = sel;
-	h->undo();
+	if (!h->undo()) {
+		return;
+	}
 	sel = keep;
 	_pack(true);
 }

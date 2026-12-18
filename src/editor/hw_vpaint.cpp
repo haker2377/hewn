@@ -1791,7 +1791,7 @@ bool HewnEditorPlugin::_paint_pick(Camera3D *p_cam, const Vector2 &p_pos, bool p
 
 // ------------------------------------------------------------------ input
 
-// Ctrl+wheel: the brush's radius, Shift+wheel: its strength (also with a selection tool in Vertex Paint, but the
+// Shift+wheel: the brush's radius, Ctrl+wheel: its strength (also with a selection tool in Vertex Paint, but the
 // circle select's own Ctrl+wheel).
 bool HewnEditorPlugin::_paint_wheel(const Ref<InputEventMouseButton> &p_mb) {
 	if (!vpaint || !p_mb->is_pressed() || !(p_mb->is_ctrl_pressed() || p_mb->is_meta_pressed() || p_mb->is_shift_pressed()) || p_mb->is_alt_pressed() ||
@@ -1799,7 +1799,7 @@ bool HewnEditorPlugin::_paint_wheel(const Ref<InputEventMouseButton> &p_mb) {
 		return false;
 	}
 	const float f = p_mb->get_button_index() == MOUSE_BUTTON_WHEEL_UP ? 1.1f : 1.0f / 1.1f;
-	if (p_mb->is_shift_pressed()) {
+	if (p_mb->is_ctrl_pressed() || p_mb->is_meta_pressed()) {
 		paint_strength = CLAMP(paint_strength * f, 0.01f, 1.0f);
 	} else {
 		paint_radius = CLAMP(paint_radius * f, 2.0f, 2000.0f);
@@ -1836,10 +1836,13 @@ int32_t HewnEditorPlugin::_paint_input(Camera3D *p_cam, const Ref<InputEvent> &p
 	if (mb.is_valid() && _paint_wheel(mb)) {
 		return AFTER_GUI_INPUT_STOP;
 	}
-	// Shift + drag (Krita): the brush's radius, the circle stays where the drag began (the cursor hidden while
-	// dragging, put back after). By the position, not the motion: a tablet's pen has no motion of a captured mouse
+	// Keep the ring at the drag origin and use absolute positions for tablet input.
 	if (paint_resizing) {
 		if (mm.is_valid()) {
+			if (paint_pick_pending && mm->get_position().distance_squared_to(paint_resize_at) < 16) {
+				return AFTER_GUI_INPUT_STOP;
+			}
+			paint_pick_pending = false;
 			paint_resize_dx = mm->get_position().x - paint_resize_at.x;
 			if (paint_resize_strength) {
 				paint_strength = CLAMP(paint_resize_s0 + paint_resize_dx / 300.0f, 0.01f, 1.0f); // (300 px: all of it)
@@ -1856,6 +1859,10 @@ int32_t HewnEditorPlugin::_paint_input(Camera3D *p_cam, const Ref<InputEvent> &p
 		}
 		if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_LEFT && !mb->is_pressed()) {
 			paint_resizing = false;
+			if (paint_pick_pending) {
+				_paint_pick(p_cam, paint_resize_at, false);
+				paint_pick_pending = false;
+			}
 			Input::get_singleton()->set_mouse_mode(Input::MOUSE_MODE_VISIBLE);
 			if (Control *surface = _surface_for(p_cam)) {
 				Input::get_singleton()->warp_mouse(surface->get_global_rect().position + paint_resize_at);
@@ -1868,9 +1875,10 @@ int32_t HewnEditorPlugin::_paint_input(Camera3D *p_cam, const Ref<InputEvent> &p
 			return AFTER_GUI_INPUT_STOP;
 		}
 	}
-	if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_LEFT && mb->is_pressed() && mb->is_shift_pressed() && !mb->is_alt_pressed() &&
-			(paint_tool == PT_BRUSH || paint_tool == PT_NORMALS)) {
-		// Shift: the radius; Ctrl+Shift: the strength
+	if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_LEFT && mb->is_pressed() && !mb->is_alt_pressed() &&
+			((mb->is_shift_pressed() && (paint_tool == PT_BRUSH || paint_tool == PT_NORMALS)) ||
+					(paint_tool == PT_BRUSH && (mb->is_ctrl_pressed() || mb->is_meta_pressed())))) {
+		paint_pick_pending = !mb->is_shift_pressed();
 		paint_resize_strength = mb->is_ctrl_pressed() || mb->is_meta_pressed();
 		paint_resize_s0 = paint_strength;
 		paint_resizing = true;
@@ -2447,12 +2455,12 @@ void HewnEditorPlugin::_draw_paint(Control *p_overlay, Camera3D *p_cam) {
 	}
 	static const char *tools[5] = { "Brush", "Pencil", "Fill", "Eyedropper", "Normals" };
 	static const char *chans[5] = { "Color", "CUSTOM0", "CUSTOM1", "CUSTOM2", "CUSTOM3" };
-	String hint = T("Ctrl+wheel or [ / ]: radius, Shift+wheel: strength, Ctrl+click: pick a color");
+	String hint = T("Shift+wheel or [ / ]: radius, Ctrl+wheel: strength, Ctrl+click: pick a color");
 	if (paint_tool == PT_PENCIL) {
 		hint = T("Click: the vertex / edge / face under the mouse, Ctrl+click: pick a color");
 	}
 	if (paint_tool == PT_NORMALS) {
-		hint = T("LMB: smooth shading, Ctrl+LMB: flat shading, Ctrl+wheel or [ / ]: radius");
+		hint = T("LMB: smooth shading, Ctrl+LMB: flat shading, Shift+wheel or [ / ]: radius");
 	} else if (paint_tool == PT_PICKER) {
 		hint = T("Click: the first color, Shift+click: the second one");
 	} else if (paint_tool == PT_FILL) {

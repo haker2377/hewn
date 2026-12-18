@@ -107,7 +107,8 @@ void HewnEditorPlugin::end_edit() {
 		edit_before = Dictionary();
 		return;
 	}
-	if (multi_before.empty() && _field_dragging()) {
+	// The pack panel replaces its own undo step on every change, even during a drag.
+	if (multi_before.empty() && edit_name != "Pack UV Islands" && _field_dragging()) {
 		// (a step of a drag: the history gets the whole drag when it ends)
 		if (!field_drag_pending) {
 			field_drag_pending = true;

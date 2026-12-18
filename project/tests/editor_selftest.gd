@@ -634,8 +634,8 @@ func _test_texture_fill(scene: Node) -> void:
 	await move(pos)
 	var before := cam.global_transform
 	for pressed in [true, false]:
-		await button(pos, MOUSE_BUTTON_WHEEL_UP, pressed, false, true)
-		await button(pos, MOUSE_BUTTON_WHEEL_DOWN, pressed, false, false, true)
+		await button(pos, MOUSE_BUTTON_WHEEL_UP, pressed, false, false, true)
+		await button(pos, MOUSE_BUTTON_WHEEL_DOWN, pressed, false, true)
 	check(radius.get_value() > r and strength.get_value() < s and cam.global_transform.is_equal_approx(before), "texture brush wheel adjusts radius and strength without zoom")
 	radius.set_value(r)
 	strength.set_value(s)
@@ -657,9 +657,10 @@ func _test_texture_fill(scene: Node) -> void:
 	base.find_child("TPNew", true, false).pressed.emit()
 	# Give the editor time to finish importing the new PNG before sending viewport clicks.
 	await frames(35)
-	var expected := [136, 256, 256, 392, 172]
+	var expected := [136, 136, 256, 392, 1024]
 	for mode in expected.size():
 		region.select(mode)
+		region.item_selected.emit(mode)
 		await click(pos)
 		var tex := m.get_active_material(0) as BaseMaterial3D
 		if not tex or not tex.albedo_texture:
@@ -675,7 +676,56 @@ func _test_texture_fill(scene: Node) -> void:
 					n += 1
 		check(n == expected[mode], "fill %s covers %d texels (got %d)" % [region.get_item_text(mode), expected[mode], n])
 		await undo(m)
+	var texture := (m.get_active_material(0) as BaseMaterial3D).albedo_texture
+	if texture:
+		var path := texture.resource_path
+		base.find_child("Tool40", true, false).pressed.emit()
+		pos = cam.unproject_position(m.to_global(Vector3(-0.43,0.43,0)))
+		var end := cam.unproject_position(m.to_global(Vector3(0.7,0.43,0)))
+		await button(pos, MOUSE_BUTTON_LEFT, true, true)
+		await move(end, false, MOUSE_BUTTON_MASK_LEFT)
+		await button(end, MOUSE_BUTTON_LEFT, false, true)
+		await _tp_file(path, true)
+		var line := Image.load_from_file(ProjectSettings.globalize_path(path))
+		var solid := true
+		for x in range(4, 14):
+			solid = solid and line.get_pixel(x, 4).r < 0.3
+		check(solid, "Alt drag pencil crosses the triangle edge without gaps")
+		await click(cam.unproject_position(m.to_global(Vector3(0.7,-0.6,0))), false, true)
+		await _tp_file(path, true)
+		line = Image.load_from_file(ProjectSettings.globalize_path(path))
+		check(line.get_pixel(13, 9).r < 0.3, "Alt click joins the last stroke")
+		var dot := cam.unproject_position(m.to_global(Vector3(-0.43,-0.43,0)))
+		await click(dot)
+		base.find_child("Tool33", true, false).pressed.emit()
+		color.color = Color.RED
+		await click(pos)
+		await _tp_file(path, true)
+		line = Image.load_from_file(ProjectSettings.globalize_path(path))
+		check(line.get_pixel(13, 9).is_equal_approx(Color.RED) and line.get_pixel(4, 11).is_equal_approx(Color.BLACK), "color fill follows connected painted texels")
+		await undo(m)
+		var contiguous: CheckBox = base.find_child("TPContiguous", true, false)
+		contiguous.button_pressed = false
+		await click(pos)
+		await _tp_file(path, true)
+		line = Image.load_from_file(ProjectSettings.globalize_path(path))
+		check(line.get_pixel(4, 11).is_equal_approx(Color.RED) and line.get_pixel(2, 2).g > 0.3, "global color fill includes disconnected matching pixels")
+		contiguous.button_pressed = true
+		base.find_child("Tool30", true, false).pressed.emit()
+		color.color = Color.BLACK
+		await click(pos, false, false, true)
+		check(color.color.is_equal_approx(Color.RED), "Ctrl click samples the texture")
+		await button(pos, MOUSE_BUTTON_LEFT, true, false, true)
+		await move(pos - Vector2(30, 0), false, MOUSE_BUTTON_MASK_LEFT, true)
+		await button(pos - Vector2(30, 0), MOUSE_BUTTON_LEFT, false, false, true)
+		check(color.color.is_equal_approx(Color.RED) and strength.get_value() < s, "Ctrl drag changes strength without sampling")
+		strength.set_value(s)
+		await undo(m)
+		await undo(m)
+		await undo(m)
+		await undo(m)
 	region.select(2)
+	region.item_selected.emit(2)
 	base.find_child("Tool30", true, false).pressed.emit()
 	color.color = old
 	width.set_value(size.x)
@@ -5751,6 +5801,19 @@ func _run() -> void:
 			r28_dc.button_pressed = true
 			await frames(2)
 			check(not r28_t.get_face_uvs(0)[0].is_equal_approx(r28_pk[0]) and r28_pp.visible, "UV editor: Pack's panel packs again with its options")
+			var pixels: SpinBox = r28_pp.find_child("UVPackPixels", true, false)
+			var selected_before = r28_t.get_state().sel_faces
+			var history := EditorInterface.get_editor_undo_redo()
+			var steps := history.get_history_undo_redo(history.get_object_history_id(r28_t))
+			var step := steps.get_current_action()
+			var original := pixels.value
+			var at := pixels.get_global_rect().get_center() - surf.get_global_rect().position
+			await button(at, MOUSE_BUTTON_LEFT, true)
+			for offset in [1, 2, 3, 5, 8, 0]:
+				pixels.value = original + offset
+			await button(at, MOUSE_BUTTON_LEFT, false)
+			await frames(2)
+			check(r28_t.get_state().sel_faces == selected_before and steps.get_current_action() == step and r28_pp.visible, "UV pack density drag keeps the selection and replaces one undo step")
 		await undo(r28_t)
 		# the sync button: the UV selection is the viewport's (A here: all the faces selected there)
 		var r28_sync: Button = EditorInterface.get_base_control().find_child("UVSyncSelection", true, false)
@@ -6482,7 +6545,7 @@ func _run() -> void:
 	check(r34_path.curve.get_point_count() == 3, "curve: E extrudes a new point after the end (%d)" % r34_path.curve.get_point_count())
 	await key(KEY_TAB)
 	r34_path.visible = false
-	# the normals brush: Ctrl+wheel changes its radius
+	# the normals brush: Shift+wheel changes its radius
 	var r34_m := HewnMesh3D.new()
 	r34_m.name = "R34Paint"
 	scene.add_child(r34_m)
@@ -6502,10 +6565,10 @@ func _run() -> void:
 		var r34_r0 := float(r34_rf.text) if r34_rf else -1.0
 		var r34_at := cam.unproject_position(Vector3(0, 0.5, 0))
 		await move(r34_at)
-		await button(r34_at, MOUSE_BUTTON_WHEEL_UP, true, false, true)
-		await button(r34_at, MOUSE_BUTTON_WHEEL_UP, false, false, true)
+		await button(r34_at, MOUSE_BUTTON_WHEEL_UP, true, false, false, true)
+		await button(r34_at, MOUSE_BUTTON_WHEEL_UP, false, false, false, true)
 		await frames(1)
-		check(r34_rf != null and float(r34_rf.text) > r34_r0, "normals brush: Ctrl+wheel makes the radius bigger (%s -> %s)" % [r34_r0, r34_rf.text if r34_rf else "?"])
+		check(r34_rf != null and float(r34_rf.text) > r34_r0, "normals brush: Shift+wheel makes the radius bigger (%s -> %s)" % [r34_r0, r34_rf.text if r34_rf else "?"])
 		# Ctrl+click on a channel: only that one
 		var r34_g: Button = null
 		var r34_r: Button = null
@@ -6860,14 +6923,14 @@ func _run() -> void:
 		var r38_at := cam.unproject_position(Vector3(0, 0.5, 0))
 		await move(r38_at)
 		var r38_r0 := float(r38_rf.text) if r38_rf else -1.0
-		await button(r38_at, MOUSE_BUTTON_WHEEL_UP, true, false, true)
-		await button(r38_at, MOUSE_BUTTON_WHEEL_UP, false, false, true)
-		check(r38_rf != null and float(r38_rf.text) > r38_r0, "brush: Ctrl+wheel makes the radius bigger (%s -> %s)" % [r38_r0, r38_rf.text if r38_rf else "?"])
+		await button(r38_at, MOUSE_BUTTON_WHEEL_UP, true, false, false, true)
+		await button(r38_at, MOUSE_BUTTON_WHEEL_UP, false, false, false, true)
+		check(r38_rf != null and float(r38_rf.text) > r38_r0, "brush: Shift+wheel makes the radius bigger (%s -> %s)" % [r38_r0, r38_rf.text if r38_rf else "?"])
 		var r38_sf: LineEdit = EditorInterface.get_base_control().find_child("HewnPaintRow", true, false).find_child("BrushStrength", true, false)
 		var r38_s0 := float(r38_sf.text) if r38_sf else -1.0
-		await button(r38_at, MOUSE_BUTTON_WHEEL_DOWN, true, false, false, true)
-		await button(r38_at, MOUSE_BUTTON_WHEEL_DOWN, false, false, false, true)
-		check(r38_sf != null and float(r38_sf.text) < r38_s0, "brush: Shift+wheel makes the strength smaller (%s -> %s)" % [r38_s0, r38_sf.text if r38_sf else "?"])
+		await button(r38_at, MOUSE_BUTTON_WHEEL_DOWN, true, false, true)
+		await button(r38_at, MOUSE_BUTTON_WHEEL_DOWN, false, false, true)
+		check(r38_sf != null and float(r38_sf.text) < r38_s0, "brush: Ctrl+wheel makes the strength smaller (%s -> %s)" % [r38_s0, r38_sf.text if r38_sf else "?"])
 		# Shift + drag 40 px to the right: the radius 40 px bigger (by the position: a tablet's pen too)
 		var r38_r1 := float(r38_rf.text) if r38_rf else -1.0
 		await drag(r38_at, r38_at + Vector2(40, 0), true)

@@ -1286,7 +1286,7 @@ something is selected, only the selection.
 ### Brush
 ![](icons/tool_paint.svg)
 
-LMB paints. Ctrl+wheel - radius, Shift+wheel - strength, Ctrl+click - pick a color.
+LMB paints. Shift + wheel or drag - radius, Ctrl - strength. Ctrl+click - pick a color.
 
 ### Pencil
 ![](icons/tool_pencil.svg)
@@ -1346,7 +1346,9 @@ The menu at the start of the toolbar, Tab leaves. Paints on the albedo (UV1) or 
 width and height, then click New. If the mesh has several materials, click one on the model. Esc or RMB cancels.
 The PNG goes next to the scene. The first stroke also creates a missing texture for the material under the cursor.
 
-LMB - paint, Ctrl+wheel - radius, Shift+wheel - strength, Ctrl+click - eyedropper, X - swap colors.
+- Shift + wheel or drag - radius, Ctrl - strength.
+- Ctrl+click - eyedropper, X - swap colors.
+- Alt+click - line from the last point. Alt+drag - line between two points.
 
 ### Draw and Erase
 ![](icons/tool_paint.svg) ![](icons/tp_erase.svg)\
@@ -1362,7 +1364,8 @@ One click paints one pixel. Pixel Grid shows the boundaries and outlines the pix
 ### Blur, Fill, Eyedropper
 ![](icons/tp_blur.svg) ![](icons/tool_fill.svg) ![](icons/tool_picker.svg)
 
-Fill a polygon (triangle), face, UV island or linked geometry. Shared Vertices also reaches triangles that touch at just one vertex.
+- Fill a triangle, face, UV island or linked geometry.
+- By Color fills similar pixels. Turn off Contiguous to replace a color across the texture.
 
 ### Pen and Stamp
 
@@ -1374,7 +1377,7 @@ Fill a polygon (triangle), face, UV island or linked geometry. Shared Vertices a
 
 ![](images/tp_stencil.png)
 
-A picture over the view, put onto the mesh under the brush. Alt+drag - move, Alt+Shift - scale, Alt+Ctrl - rotate.
+A picture over the view, put onto the mesh under the brush. Alt+RMB - move, Alt+Shift+RMB - scale, Alt+Ctrl+RMB - rotate.
 
 ## Pose Mode
 ![](icons/pose_mode.svg)

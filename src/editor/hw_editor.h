@@ -1015,9 +1015,11 @@ public:
 	// (hw_tpaint.cpp) Texture Paint's blocks in the header (the first row: what is painted; the second: the brush)
 	std::vector<Control *> tp_row1_blocks;
 	std::vector<std::pair<Control *, int>> tp_blocks;
-	enum FillRegion { TP_TRIANGLE, TP_FACE, TP_ISLAND, TP_LINKED, TP_VERTEX };
+	enum FillRegion { TP_TRIANGLE, TP_FACE, TP_ISLAND, TP_LINKED, TP_COLOR };
 	OptionButton *tp_region = nullptr;
-	HewnDragField *tp_padding = nullptr;
+	HewnDragField *tp_padding = nullptr, *tp_threshold = nullptr;
+	Control *tp_pad_box = nullptr, *tp_flood_box = nullptr;
+	CheckBox *tp_contiguous = nullptr, *tp_include_alpha = nullptr, *tp_antialias = nullptr;
 	OptionButton *tp_into = nullptr; // Albedo / Detail Layer
 	OptionButton *tp_uv = nullptr; // UV1 / UV2
 	HewnDragField *tp_width = nullptr, *tp_height = nullptr;
@@ -1928,11 +1930,11 @@ private:
 	float paint_strength = 0.5f;
 	int32_t _paint_input(Camera3D *p_cam, const Ref<InputEvent> &p_event);
 	// Shift + drag with the brush (Krita): the radius by the horizontal motion, the cursor kept where it was
-	bool paint_resizing = false;
+	bool paint_resizing = false, paint_pick_pending = false;
 	Vector2 paint_resize_at;
 	float paint_resize_r0 = 0.0f, paint_resize_dx = 0.0f;
 	bool _paint_wheel(const Ref<InputEventMouseButton> &p_mb); // Ctrl / Shift + wheel: radius / strength
-	bool paint_resize_strength = false; // (Ctrl+Shift + drag: the strength instead)
+	bool paint_resize_strength = false;
 	float paint_resize_s0 = 0.0f;
 
 	void _draw_paint(Control *p_overlay, Camera3D *p_cam);
@@ -3134,6 +3136,12 @@ public:
 		std::vector<float> w; // (the stroke's strength so far, by texel)
 	};
 	std::map<std::pair<int, int>, TPTile> tp_stroke;
+	bool tp_pick_pending = false, tp_line = false, tp_has_anchor = false;
+	Vector2 tp_line_from;
+	Vector3 tp_anchor;
+	void _tp_anchor(Camera3D *cam, const Vector2 &at);
+	void _tp_pencil_segment(Camera3D *cam, const Vector2 &from, const Vector2 &to);
+	void _tp_pencil_cell(int si, const Vector2 &cell);
 	bool tp_painting = false, tp_moved = false, tp_resizing = false, tp_resize_strength = false;
 	Vector2 tp_last, tp_resize_at, tp_stencil_from;
 	float tp_resize_r0 = 0.0f, tp_resize_s0 = 0.0f, tp_left = 0.0f, tp_speed = 0.0f, tp_pressure = 1.0f;

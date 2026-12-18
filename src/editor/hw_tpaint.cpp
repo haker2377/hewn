@@ -295,6 +295,7 @@ bool HewnEditorPlugin::enter_tpaint() {
 	}
 	tp_node = ObjectID(mi->get_instance_id());
 	tpaint = true;
+	tp_pick_pending = tp_line = tp_has_anchor = false;
 	tp_painting = tp_resizing = false;
 	tp_stencil_drag = 0;
 	tp_surf.clear();
@@ -385,6 +386,7 @@ void HewnEditorPlugin::_tp_reimported(const PackedStringArray &p_files) {
 }
 
 void HewnEditorPlugin::tp_settings_changed() {
+	tp_has_anchor = tp_line = false;
 	tp_new_pending = false;
 	tp_surf.clear();
 	if (tpaint) {
@@ -1327,13 +1329,25 @@ static std::vector<char> fill_region(const HwPaintSurface &ps, HewnMesh3D *mesh,
 		return in;
 	}
 	const hewn::SurfaceOut *src = nullptr;
-	if (mesh && surface < (int)mesh->get_shown_build().surfaces.size()) {
-		const auto &s = mesh->get_shown_build().surfaces[surface];
-		if (s.src_face.size() == ps.pos.size() && s.src_corner.size() == ps.pos.size() && s.indices == ps.idx) {
-			src = &s;
+	if (mesh) {
+		for (const auto &s : mesh->get_shown_build().surfaces) {
+			if (s.indices.empty()) {
+				continue;
+			}
+			if (surface > 0) {
+				--surface;
+				continue;
+			}
+			if (s.src_face.size() == ps.pos.size() && s.src_corner.size() == ps.pos.size() && s.indices == ps.idx) {
+				src = &s;
+			}
+			break;
 		}
 	}
-	if (src && mode == HewnDock::TP_FACE) {
+	if (mode == HewnDock::TP_FACE) {
+		if (!src) {
+			return in; // A triangle mesh carries no larger source face.
+		}
 		const int face = src->src_face[ps.idx[3 * seed]];
 		for (int t = 0; t < count; ++t) {
 			in[t] = src->src_face[ps.idx[3 * t]] == face;
@@ -1344,9 +1358,7 @@ static std::vector<char> fill_region(const HwPaintSurface &ps, HewnMesh3D *mesh,
 	std::vector<int> vertex(ps.pos.size());
 	std::map<Vector3, int> positions;
 	for (int i = 0; i < (int)vertex.size(); ++i) {
-		if (mode == HewnDock::TP_VERTEX) {
-			vertex[i] = i;
-		} else if (src) {
+		if (src) {
 			vertex[i] = mesh->get_shown_data().faces[src->src_face[i]].v[src->src_corner[i]];
 		} else {
 			vertex[i] = positions.emplace(ps.pos[i], (int)positions.size()).first->second;
@@ -1357,9 +1369,7 @@ static std::vector<char> fill_region(const HwPaintSurface &ps, HewnMesh3D *mesh,
 	};
 	auto side = [&](int t, int k) {
 		int a = ps.idx[t * 3 + k], b = ps.idx[t * 3 + (k + 1) % 3];
-		if (mode == HewnDock::TP_VERTEX) {
-			b = a; // Original fill traverses shared render vertices, including point contacts.
-		} else if (vertex[a] > vertex[b]) {
+		if (vertex[a] > vertex[b]) {
 			std::swap(a, b);
 		}
 		return Side{ a, b, t };
@@ -1371,11 +1381,6 @@ static std::vector<char> fill_region(const HwPaintSurface &ps, HewnMesh3D *mesh,
 			edges[{ vertex[e.a], vertex[e.b] }].push_back(e);
 		}
 	}
-	auto normal = [&](int t) {
-		const Vector3 a = ps.pos[ps.idx[t * 3]];
-		return (ps.pos[ps.idx[t * 3 + 1]] - a).cross(ps.pos[ps.idx[t * 3 + 2]] - a).normalized();
-	};
-	const Vector3 reference = normal(seed);
 	std::vector<int> stack = { seed };
 	while (!stack.empty()) {
 		const int t = stack.back();
@@ -1388,10 +1393,6 @@ static std::vector<char> fill_region(const HwPaintSurface &ps, HewnMesh3D *mesh,
 				}
 				if (mode == HewnDock::TP_ISLAND && (ps.uv[e.a].distance_squared_to(ps.uv[o.a]) > 1e-6f ||
 						ps.uv[e.b].distance_squared_to(ps.uv[o.b]) > 1e-6f)) {
-					continue;
-				}
-				// Imported triangle meshes have no source faces. Follow coplanar neighbors.
-				if (mode == HewnDock::TP_FACE && normal(o.tri).dot(reference) < 0.99999f) {
 					continue;
 				}
 				in[o.tri] = 1;
@@ -1411,12 +1412,92 @@ void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 	const HwPaintSurface &ps = tp_surf[si];
 	HwPaintTexture &tx = tp_tex[ps.target];
 	const int nt = (int)ps.idx.size() / 3;
-	const auto in = fill_region(ps, Object::cast_to<HewnMesh3D>(tp_mesh()), si, tri, dock->tp_region->get_selected());
+	const int mode = dock->tp_region->get_selected();
 	const int pad = (int)dock->tp_padding->get_value();
 	const Color col = dock && dock->tp_color ? dock->tp_color->get_pick_color() : Color(0, 0, 0);
 	const float a = CLAMP(tp_strength, 0.0f, 1.0f);
 	const int W = tx.w, H = tx.h, tiles_x = (W + TILE - 1) / TILE;
 	tp_stroke.clear();
+	auto paint = [&](int X, int Y, float weight) {
+		TPTile &tl = _tp_tile(ps.target, (Y / TILE) * tiles_x + X / TILE);
+		const int tw = MIN(TILE, W - (X / TILE) * TILE);
+		float &acc = tl.w[(size_t)(Y % TILE) * tw + (X % TILE)];
+		if (acc >= weight) {
+			return;
+		}
+		acc = weight;
+		const uint8_t *base = &tl.before[((size_t)(Y % TILE) * tw + (X % TILE)) * 4];
+		uint8_t *dst = &tx.px[((size_t)Y * W + X) * 4];
+		const float cc[4] = { col.r, col.g, col.b, col.a };
+		for (int k = 0; k < 4; k++) {
+			dst[k] = (uint8_t)CLAMP((int)std::lround((base[k] / 255.0f + (cc[k] - base[k] / 255.0f) * weight) * 255.0f), 0, 255);
+		}
+	};
+	if (mode == HewnDock::TP_COLOR) {
+		const Vector2 uv = ps.uv[ps.idx[tri * 3]] * bary.x + ps.uv[ps.idx[tri * 3 + 1]] * bary.y + ps.uv[ps.idx[tri * 3 + 2]] * bary.z;
+		if (!uv.is_finite()) {
+			return;
+		}
+		const int seed = (int)Math::fposmod(Math::floor(uv.y), (float)H) * W + (int)Math::fposmod(Math::floor(uv.x), (float)W);
+		const int channels = dock->tp_include_alpha->is_pressed() ? 4 : 3;
+		const int tolerance = (int)dock->tp_threshold->get_value();
+		const uint8_t *sample = &tx.px[seed * 4];
+		// Build the mask before painting so every comparison uses the original image.
+		std::vector<uint8_t> mask(W * H);
+		for (int i = 0; i < W * H; ++i) {
+			mask[i] = 1;
+			for (int k = 0; k < channels; ++k) {
+				if (std::abs(tx.px[4 * i + k] - sample[k]) > tolerance) {
+					mask[i] = 0;
+					break;
+				}
+			}
+		}
+		const bool contiguous = dock->tp_contiguous->is_pressed();
+		if (contiguous) {
+			// Queue one seed per horizontal run on the neighboring rows. No wrapping at image edges.
+			std::vector<int> pending = { seed };
+			while (!pending.empty()) {
+				const int i = pending.back();
+				pending.pop_back();
+				if (mask[i] != 1) {
+					continue;
+				}
+				const int row = i - i % W;
+				int start = i;
+				while (start > row && mask[start - 1] == 1) {
+					--start;
+				}
+				for (int j = start; j < row + W && mask[j] == 1; ++j) {
+					mask[j] = 2;
+					for (int next : { j - W, j + W }) {
+						if (next >= 0 && next < W * H && mask[next] == 1 && (j == start || mask[next - 1] != 1)) {
+							pending.push_back(next);
+						}
+					}
+				}
+			}
+		}
+		const bool aa = dock->tp_antialias->is_pressed();
+		const int selected = contiguous ? 2 : 1;
+		for (int i = 0; i < W * H; ++i) {
+			const int x = i % W, y = i / W;
+			const bool inside = mask[i] == selected;
+			float coverage = inside ? 1.0f : 0.0f;
+			if (aa) {
+				const int neighbors = (mask[x ? i - 1 : i] == selected) + (mask[x + 1 < W ? i + 1 : i] == selected) +
+						(mask[y ? i - W : i] == selected) + (mask[y + 1 < H ? i + W : i] == selected);
+				coverage = coverage * 0.5f + neighbors * 0.125f;
+			}
+			if (coverage > 0) {
+				paint(x, y, a * coverage);
+			}
+		}
+		tx.dirty = tx.unsaved = true;
+		_tp_stroke_end();
+		return;
+	}
+	const auto in = fill_region(ps, Object::cast_to<HewnMesh3D>(tp_mesh()), si, tri, mode);
 	for (int t = 0; t < nt; t++) {
 		if (!in[t]) {
 			continue;
@@ -1457,27 +1538,12 @@ void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 			const int x1 = MIN((int)std::floor(right - 0.5f), x0 + W - 1);
 			for (int x = x0; x <= x1; ++x) {
 				const int X = ((x % W) + W) % W, Y = ((y % H) + H) % H;
-				TPTile &tl = _tp_tile(ps.target, (Y / TILE) * tiles_x + X / TILE);
-				const int tw = MIN(TILE, W - (X / TILE) * TILE);
-				float &acc = tl.w[(size_t)(Y % TILE) * tw + (X % TILE)];
-				if (acc >= a) {
-					continue;
-				}
-				acc = a;
-				const uint8_t *base = &tl.before[((size_t)(Y % TILE) * tw + (X % TILE)) * 4];
-				uint8_t *dst = &tx.px[((size_t)Y * W + X) * 4];
-				const float cc[4] = { col.r, col.g, col.b, col.a };
-				for (int k = 0; k < 4; k++) {
-					dst[k] = (uint8_t)CLAMP((int)std::lround((base[k] / 255.0f + (cc[k] - base[k] / 255.0f) * a) * 255.0f), 0, 255);
-				}
+				paint(X, Y, a);
 			}
 		}
 	}
 	tx.dirty = tx.unsaved = true;
-	const int was = tp_tool;
-	tp_tool = 3;
 	_tp_stroke_end();
-	tp_tool = was;
 }
 
 // The eyedropper: the picture's color under the mouse (p_second: into the second color).
@@ -1493,12 +1559,82 @@ bool HewnEditorPlugin::_tp_pixel(Camera3D *p_cam, const Vector2 &p_pos, int &r_s
 	return r_cell.is_finite();
 }
 
+void HewnEditorPlugin::_tp_anchor(Camera3D *cam, const Vector2 &at) {
+	int si, tri;
+	Vector3 b;
+	if (_tp_hit(cam, at, si, tri, b) && tp_surf[si].target >= 0) {
+		const auto &s = tp_surf[si];
+		tp_anchor = s.pos[s.idx[3 * tri]] * b.x + s.pos[s.idx[3 * tri + 1]] * b.y + s.pos[s.idx[3 * tri + 2]] * b.z;
+		tp_has_anchor = true;
+	}
+}
+
+// A screen pixel can cover many texels. Join the endpoints of each visible UV segment
+// on the integer pixel grid, splitting at gaps and UV seams.
+void HewnEditorPlugin::_tp_pencil_segment(Camera3D *cam, const Vector2 &from, const Vector2 &to) {
+	const int steps = CLAMP((int)Math::ceil(from.distance_to(to)), 1, 32768);
+	int prev = -1, prev_tri = -1;
+	Vector2 first, last;
+	auto flush = [&]() {
+		if (prev < 0) {
+			return;
+		}
+		const Vector2 d = last - first;
+		const int n = (int)MIN(65536.0f, MAX(Math::abs(d.x), Math::abs(d.y)));
+		_tp_pencil_cell(prev, first);
+		for (int j = 1; j <= n; ++j) {
+			_tp_pencil_cell(prev, first.lerp(last, (float)j / n).round());
+		}
+	};
+	for (int i = 0; i <= steps; ++i) {
+		int si, tri;
+		Vector3 b;
+		if (!_tp_hit(cam, from.lerp(to, (float)i / steps), si, tri, b) || tp_surf[si].target < 0) {
+			flush();
+			prev = -1;
+			continue;
+		}
+		const auto &s = tp_surf[si];
+		const Vector2 cell = (s.uv[s.idx[tri * 3]] * b.x + s.uv[s.idx[tri * 3 + 1]] * b.y + s.uv[s.idx[tri * 3 + 2]] * b.z).floor();
+		if (!cell.is_finite()) {
+			flush();
+			prev = -1;
+			continue;
+		}
+		if (si != prev || tri != prev_tri) {
+			int shared = 0;
+			if (si == prev) {
+				for (int k = 0; k < 3; ++k) {
+					const int a = s.idx[tri * 3 + k];
+					for (int j = 0; j < 3; ++j) {
+						const int o = s.idx[prev_tri * 3 + j];
+						if (s.pos[a] == s.pos[o] && s.uv[a].distance_squared_to(s.uv[o]) <= 1e-6f) {
+							++shared;
+							break;
+						}
+					}
+				}
+			}
+			flush();
+			first = shared >= 2 ? last : cell;
+		}
+		prev = si;
+		prev_tri = tri;
+		last = cell;
+	}
+	flush();
+}
+
 void HewnEditorPlugin::_tp_pencil(Camera3D *p_cam, const Vector2 &p_at) {
 	int si;
 	Vector2 cell;
 	if (!_tp_pixel(p_cam, p_at, si, cell)) {
 		return;
 	}
+	_tp_pencil_cell(si, cell);
+}
+
+void HewnEditorPlugin::_tp_pencil_cell(int si, const Vector2 &cell) {
 	const int id = tp_surf[si].target;
 	if ((tp_first_target >= 0 && id != tp_first_target) || !writable_picture(tp_tex[id].path)) {
 		return;
