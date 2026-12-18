@@ -37,6 +37,21 @@ using namespace hw_editor;
 
 // ------------------------------------------------------------------ input
 
+void HewnEditorPlugin::_tp_wheel(const Ref<InputEventMouseButton> &mb) {
+	const float f = mb->get_button_index() == MOUSE_BUTTON_WHEEL_UP ? 1.1f : 1.0f / 1.1f;
+	if (mb->is_shift_pressed() && tp_tool <= 3) {
+		tp_strength = CLAMP(tp_strength * f, 0.01f, 1.0f);
+	} else if (tp_tool <= 2) {
+		tp_radius = CLAMP(tp_radius * f, 1.0f, 2000.0f);
+	} else {
+		return;
+	}
+	if (dock) {
+		dock->sync_tpaint_bar();
+	}
+	update_overlays();
+}
+
 int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_event) {
 	MeshInstance3D *mi = tp_mesh();
 	if (!mi) {
@@ -95,7 +110,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			dock->_on_tp_reset();
 			return AFTER_GUI_INPUT_STOP;
 		}
-		if (tp_tool != 5 && (code == KEY_BRACKETLEFT || code == KEY_BRACKETRIGHT) && !ctrl && !alt) {
+		if ((tp_tool <= 2 || (tp_tool == 3 && shift)) && (code == KEY_BRACKETLEFT || code == KEY_BRACKETRIGHT) && !ctrl && !alt) {
 			const float f = code == KEY_BRACKETRIGHT ? 1.15f : 1.0f / 1.15f;
 			if (shift) {
 				tp_strength = CLAMP(tp_strength * f, 0.01f, 1.0f);
@@ -123,20 +138,14 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 		}
 		return AFTER_GUI_INPUT_PASS;
 	}
-	if (tp_tool != 5 && mb.is_valid() && mb->is_pressed() && (mb->is_ctrl_pressed() || mb->is_meta_pressed() || mb->is_shift_pressed()) && !mb->is_alt_pressed() &&
+	if (mb.is_valid() && (mb->is_ctrl_pressed() || mb->is_meta_pressed() || mb->is_shift_pressed()) && !mb->is_alt_pressed() &&
 			(mb->get_button_index() == MOUSE_BUTTON_WHEEL_UP || mb->get_button_index() == MOUSE_BUTTON_WHEEL_DOWN)) {
-		// Ctrl+wheel: the radius, Shift+wheel: the strength
-		const float f = mb->get_button_index() == MOUSE_BUTTON_WHEEL_UP ? 1.1f : 1.0f / 1.1f;
-		if (mb->is_shift_pressed()) {
-			tp_strength = CLAMP(tp_strength * f, 0.01f, 1.0f);
-		} else {
-			tp_radius = CLAMP(tp_radius * f, 1.0f, 2000.0f);
+		if (mb->is_pressed()) {
+			_tp_wheel(mb);
 		}
-		sync_fields();
-		update_overlays();
 		return AFTER_GUI_INPUT_STOP;
 	}
-	const bool stencil_on = tp_tool != 5 && dock && dock->tp_stencil_btn && dock->tp_stencil_btn->is_pressed() && tp_stencil_w > 0;
+	const bool stencil_on = tp_tool <= 2 && dock && dock->tp_stencil_btn && dock->tp_stencil_btn->is_pressed() && tp_stencil_w > 0;
 	if (mm.is_valid()) {
 		const float pr = mm->get_pressure();
 		tp_pressure = pr > 0.0f ? pr : 1.0f; // (a mouse has no pressure: full)
@@ -297,7 +306,7 @@ void HewnEditorPlugin::_draw_tpaint(Control *p_overlay, Camera3D *p_cam) {
 	}
 	_tp_load_stamp();
 	// the stencil: its picture where it lies, see-through
-	if (tp_tool != 5 && dock->tp_stencil_btn && dock->tp_stencil_btn->is_pressed() && tp_stencil_w > 0) {
+	if (tp_tool <= 2 && dock->tp_stencil_btn && dock->tp_stencil_btn->is_pressed() && tp_stencil_w > 0) {
 		Ref<Texture2D> st = dock->tp_stencil->get_edited_resource();
 		if (!tp_stencil_placed) {
 			const Vector2 sz = p_overlay->get_size();
@@ -466,11 +475,13 @@ void HewnDock::build_tpaint_bar() {
 		tp_row1_blocks.push_back(p);
 		return h;
 	};
-	auto row2 = [&]() {
+	// Bits follow tp_tool's order.
+	constexpr int draw = 1 << 0, brush = draw | (1 << 1) | (1 << 2), fill = 1 << 3, eyedropper = 1 << 4, pencil = 1 << 5;
+	auto row2 = [&](int tools) {
 		PanelContainer *p = memnew(PanelContainer);
 		HBoxContainer *h = styled(p);
 		paint_row->add_child(p);
-		tp_blocks.push_back(p);
+		tp_blocks.emplace_back(p, tools);
 		return h;
 	};
 	auto label = [&](Container *p_box, const String &p_text) {
@@ -602,7 +613,7 @@ void HewnDock::build_tpaint_bar() {
 	pm->connect("id_pressed", callable_mp(this, &HewnDock::_on_tp_menu));
 	mb->add_child(tp_menu);
 	// the second row: the brush
-	HBoxContainer *cb = row2();
+	HBoxContainer *cb = row2(draw | fill | pencil | eyedropper);
 	PanelContainer *pair = memnew(PanelContainer);
 	{
 		Ref<StyleBoxEmpty> ps;
@@ -639,17 +650,22 @@ void HewnDock::build_tpaint_bar() {
 	rs->set_tooltip_text("Black and white (D)");
 	rs->set_theme_type_variation("FlatMenuButton");
 	rs->connect("pressed", callable_mp(this, &HewnDock::_on_tp_reset));
-	cb->add_child(rs);
-	palette_button(cb, "TPPalette");
-	HBoxContainer *br = row2();
+	HBoxContainer *colors = memnew(HBoxContainer);
+	cb->add_child(colors);
+	tp_blocks.emplace_back(colors, draw | fill | pencil);
+	colors->add_child(rs);
+	palette_button(colors, "TPPalette");
+	HBoxContainer *br = row2(brush);
 	label(br, T("Radius"));
 	tp_radius_field = field(br, 1, 2000, 1, 30, "Brush radius (pixels)", true);
 	tp_radius_field->set_name("TPRadius");
 	tp_radius_field->connect("value_changed", callable_mp(this, &HewnDock::_on_tp_radius));
+	br = row2(brush | fill);
 	label(br, T("Strength"));
 	tp_strength_field = field(br, 0.01, 1, 0.01, 1.0, "");
 	tp_strength_field->set_name("TPStrength");
 	tp_strength_field->connect("value_changed", callable_mp(this, &HewnDock::_on_tp_strength));
+	br = row2(brush);
 	VBoxContainer *fv = popup(br, "Falloff", "", "TPFalloffMenu");
 	label(fv, T("Falloff"));
 	tp_falloff = option(fv, { "Smooth", "Sphere", "Root", "Sharp", "Linear", "Constant", "Custom Curve" }, "");
@@ -695,11 +711,18 @@ void HewnDock::build_tpaint_bar() {
 	tp_rand_size = field(sg, 0, 100, 1, 0, "", true);
 	label(sg, T("Random strength (%)"));
 	tp_rand_strength = field(sg, 0, 100, 1, 0, "", true);
-	HBoxContainer *bb = row2();
+	HBoxContainer *region = row2(fill);
+	tp_region = option(region, { T("Polygon (triangle)"), T("Face"), T("UV Island"), T("Linked Geometry"), T("Shared Vertices") }, "");
+	tp_region->set_name("TPRegion");
+	tp_region->select(TP_ISLAND);
+	label(region, T("Padding"));
+	tp_padding = field(region, 0, 16, 1, 0, T("Extend fill beyond the UV boundary (pixels)"), true);
+	tp_padding->set_name("TPPadding");
+	HBoxContainer *bb = row2(draw);
 	tp_blend = option(bb, { "Mix", "Add", "Subtract", "Multiply", "Lighten", "Darken" }, "");
 	tp_blend->set_name("TPBlend");
 	// the stencil
-	HBoxContainer *stb = row2();
+	HBoxContainer *stb = row2(brush);
 	tp_stencil_btn = memnew(Button);
 	tp_stencil_btn->set_flat(true);
 	tp_stencil_btn->set_toggle_mode(true);
@@ -725,13 +748,8 @@ void HewnDock::sync_tpaint_bar() {
 	for (Control *c : tp_row1_blocks) {
 		c->set_visible(on);
 	}
-	for (Control *c : tp_blocks) {
-		c->set_visible(on);
-	}
-	if (on && plugin->tp_tool == 5) {
-		for (size_t i = 1; i < tp_blocks.size(); i++) {
-			tp_blocks[i]->hide(); // only color and palette apply to a pencil
-		}
+	for (const auto &block : tp_blocks) {
+		block.first->set_visible(on && (block.second & (1 << plugin->tp_tool)));
 	}
 	if (tp_uv && tp_into) {
 		tp_uv->set_visible(tp_into->get_selected() == 1); // (the albedo: UV1 only)

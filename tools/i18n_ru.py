@@ -2920,6 +2920,11 @@ RU = {
     "Free": "Свободно",
     "Toward 3D Cursor": "К 3D-курсору",
     "Even": "Равномерно",
+    "Polygon (triangle)": "Полигон (треугольник)",
+    "UV Island": "UV-остров",
+    "Linked Geometry": "Связанная геометрия",
+    "Shared Vertices": "Общие вершины",
+    "Extend fill beyond the UV boundary (pixels)": "Расширение заливки за границу UV в пикселях",
 }
 
 # Names in the inspector only (where the same English word means something else in our panels).

@@ -1013,7 +1013,11 @@ public:
 	void _on_paint_more(int p_id);
 	void _on_isolate(bool p_on);
 	// (hw_tpaint.cpp) Texture Paint's blocks in the header (the first row: what is painted; the second: the brush)
-	std::vector<Control *> tp_row1_blocks, tp_blocks;
+	std::vector<Control *> tp_row1_blocks;
+	std::vector<std::pair<Control *, int>> tp_blocks;
+	enum FillRegion { TP_TRIANGLE, TP_FACE, TP_ISLAND, TP_LINKED, TP_VERTEX };
+	OptionButton *tp_region = nullptr;
+	HewnDragField *tp_padding = nullptr;
 	OptionButton *tp_into = nullptr; // Albedo / Detail Layer
 	OptionButton *tp_uv = nullptr; // UV1 / UV2
 	HewnDragField *tp_width = nullptr, *tp_height = nullptr;
@@ -3182,6 +3186,7 @@ public:
 	void tp_menu(int p_id);
 	void _tp_undo_apply(int p_id, bool p_after);
 	void _tp_load_stamp();
+	void _tp_wheel(const Ref<InputEventMouseButton> &mb);
 	int32_t _tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_event);
 	void _draw_tpaint(Control *p_overlay, Camera3D *p_cam);
 	String tp_status() const;

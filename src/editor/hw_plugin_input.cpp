@@ -1516,7 +1516,7 @@ void HewnEditorPlugin::_input(const Ref<InputEvent> &p_event) {
 	}
 	const bool sculpt_brush = sculpt && modal == MODAL_SCULPT && dock && dock->sculpt_radius_field;
 	const bool scatter_brush = scatter_tool >= 0 && get_scatter() && mode == MODE_OBJECT && modal == MODAL_NONE;
-	if (!(vpaint || sculpt_brush || scatter_brush) || mb.is_null() || !(mb->is_ctrl_pressed() || mb->is_meta_pressed() || mb->is_shift_pressed()) ||
+	if (!(vpaint || tpaint || sculpt_brush || scatter_brush) || mb.is_null() || !(mb->is_ctrl_pressed() || mb->is_meta_pressed() || mb->is_shift_pressed()) ||
 			mb->is_alt_pressed() || (mb->get_button_index() != MOUSE_BUTTON_WHEEL_UP && mb->get_button_index() != MOUSE_BUTTON_WHEEL_DOWN)) {
 		return;
 	}
@@ -1540,6 +1540,9 @@ void HewnEditorPlugin::_input(const Ref<InputEvent> &p_event) {
 	bool used = false;
 	if (!mb->is_pressed()) {
 		used = true; // (the release of a wheel step taken: nothing of it reaches the camera)
+	} else if (tpaint) {
+		_tp_wheel(mb);
+		used = true;
 	} else if (sculpt_brush) {
 		const bool upw = mb->get_button_index() == MOUSE_BUTTON_WHEEL_UP;
 		if (mb->is_shift_pressed()) {

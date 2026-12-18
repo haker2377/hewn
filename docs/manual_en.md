@@ -1362,7 +1362,7 @@ One click paints one pixel. Pixel Grid shows the boundaries and outlines the pix
 ### Blur, Fill, Eyedropper
 ![](icons/tp_blur.svg) ![](icons/tool_fill.svg) ![](icons/tool_picker.svg)
 
-Fill - the UV island under the click.
+Fill a polygon (triangle), face, UV island or linked geometry. Shared Vertices also reaches triangles that touch at just one vertex.
 
 ### Pen and Stamp
 

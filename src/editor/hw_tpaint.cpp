@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 using namespace godot;
 using namespace hw_editor;
@@ -1317,8 +1318,90 @@ void HewnEditorPlugin::_tp_undo_apply(int p_id, bool p_after) {
 	update_overlays();
 }
 
-// Fill: the whole piece of the surface under the click (its triangles joined by their vertices: an island of the
-// unwrap) in the brush's color.
+// Render vertices can split at hard normals and UV seams. Use source topology when available.
+static std::vector<char> fill_region(const HwPaintSurface &ps, HewnMesh3D *mesh, int surface, int seed, int mode) {
+	const int count = (int)ps.idx.size() / 3;
+	std::vector<char> in(count, 0);
+	in[seed] = 1;
+	if (mode == HewnDock::TP_TRIANGLE) {
+		return in;
+	}
+	const hewn::SurfaceOut *src = nullptr;
+	if (mesh && surface < (int)mesh->get_shown_build().surfaces.size()) {
+		const auto &s = mesh->get_shown_build().surfaces[surface];
+		if (s.src_face.size() == ps.pos.size() && s.src_corner.size() == ps.pos.size() && s.indices == ps.idx) {
+			src = &s;
+		}
+	}
+	if (src && mode == HewnDock::TP_FACE) {
+		const int face = src->src_face[ps.idx[3 * seed]];
+		for (int t = 0; t < count; ++t) {
+			in[t] = src->src_face[ps.idx[3 * t]] == face;
+		}
+		return in;
+	}
+
+	std::vector<int> vertex(ps.pos.size());
+	std::map<Vector3, int> positions;
+	for (int i = 0; i < (int)vertex.size(); ++i) {
+		if (mode == HewnDock::TP_VERTEX) {
+			vertex[i] = i;
+		} else if (src) {
+			vertex[i] = mesh->get_shown_data().faces[src->src_face[i]].v[src->src_corner[i]];
+		} else {
+			vertex[i] = positions.emplace(ps.pos[i], (int)positions.size()).first->second;
+		}
+	}
+	struct Side {
+		int a, b, tri;
+	};
+	auto side = [&](int t, int k) {
+		int a = ps.idx[t * 3 + k], b = ps.idx[t * 3 + (k + 1) % 3];
+		if (mode == HewnDock::TP_VERTEX) {
+			b = a; // Original fill traverses shared render vertices, including point contacts.
+		} else if (vertex[a] > vertex[b]) {
+			std::swap(a, b);
+		}
+		return Side{ a, b, t };
+	};
+	std::map<std::pair<int, int>, std::vector<Side>> edges;
+	for (int t = 0; t < count; ++t) {
+		for (int k = 0; k < 3; ++k) {
+			const Side e = side(t, k);
+			edges[{ vertex[e.a], vertex[e.b] }].push_back(e);
+		}
+	}
+	auto normal = [&](int t) {
+		const Vector3 a = ps.pos[ps.idx[t * 3]];
+		return (ps.pos[ps.idx[t * 3 + 1]] - a).cross(ps.pos[ps.idx[t * 3 + 2]] - a).normalized();
+	};
+	const Vector3 reference = normal(seed);
+	std::vector<int> stack = { seed };
+	while (!stack.empty()) {
+		const int t = stack.back();
+		stack.pop_back();
+		for (int k = 0; k < 3; ++k) {
+			const Side e = side(t, k);
+			for (const Side &o : edges[{ vertex[e.a], vertex[e.b] }]) {
+				if (in[o.tri]) {
+					continue;
+				}
+				if (mode == HewnDock::TP_ISLAND && (ps.uv[e.a].distance_squared_to(ps.uv[o.a]) > 1e-6f ||
+						ps.uv[e.b].distance_squared_to(ps.uv[o.b]) > 1e-6f)) {
+					continue;
+				}
+				// Imported triangle meshes have no source faces. Follow coplanar neighbors.
+				if (mode == HewnDock::TP_FACE && normal(o.tri).dot(reference) < 0.99999f) {
+					continue;
+				}
+				in[o.tri] = 1;
+				stack.push_back(o.tri);
+			}
+		}
+	}
+	return in;
+}
+
 void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 	int si, tri;
 	Vector3 bary;
@@ -1328,27 +1411,8 @@ void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 	const HwPaintSurface &ps = tp_surf[si];
 	HwPaintTexture &tx = tp_tex[ps.target];
 	const int nt = (int)ps.idx.size() / 3;
-	std::vector<std::vector<int>> by_vert(ps.pos.size());
-	for (int t = 0; t < nt; t++) {
-		for (int k = 0; k < 3; k++) {
-			by_vert[ps.idx[t * 3 + k]].push_back(t);
-		}
-	}
-	std::vector<char> in(nt, 0);
-	std::vector<int> stack = { tri };
-	in[tri] = 1;
-	while (!stack.empty()) {
-		const int t = stack.back();
-		stack.pop_back();
-		for (int k = 0; k < 3; k++) {
-			for (int o : by_vert[ps.idx[t * 3 + k]]) {
-				if (!in[o]) {
-					in[o] = 1;
-					stack.push_back(o);
-				}
-			}
-		}
-	}
+	const auto in = fill_region(ps, Object::cast_to<HewnMesh3D>(tp_mesh()), si, tri, dock->tp_region->get_selected());
+	const int pad = (int)dock->tp_padding->get_value();
 	const Color col = dock && dock->tp_color ? dock->tp_color->get_pick_color() : Color(0, 0, 0);
 	const float a = CLAMP(tp_strength, 0.0f, 1.0f);
 	const int W = tx.w, H = tx.h, tiles_x = (W + TILE - 1) / TILE;
@@ -1363,18 +1427,35 @@ void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 			continue;
 		}
 		const Vector2 mn = t0.min(t1).min(t2), mx = t0.max(t1).max(t2);
-		const int x0 = (int)std::floor(mn.x) - 1, y0 = (int)std::floor(mn.y) - 1;
-		const int x1 = MIN((int)std::ceil(mx.x) + 1, x0 + W + 2), y1 = MIN((int)std::ceil(mx.y) + 1, y0 + H + 2);
-		const float e0 = 1.0f / MAX(1e-6f, std::fabs(det) / MAX(1e-6f, (t2 - t1).length()));
-		const float e1 = 1.0f / MAX(1e-6f, std::fabs(det) / MAX(1e-6f, (t0 - t2).length()));
-		const float e2 = 1.0f / MAX(1e-6f, std::fabs(det) / MAX(1e-6f, (t1 - t0).length()));
-		for (int y = y0; y <= y1; y++) {
-			for (int x = x0; x <= x1; x++) {
-				const Vector2 q(x + 0.5f, y + 0.5f);
-				const float b1 = (q - t0).cross(t2 - t0) / det, b2 = (t1 - t0).cross(q - t0) / det;
-				if (1.0f - b1 - b2 < -e0 || b1 < -e1 || b2 < -e2) {
-					continue;
+		// Intersect each row of pixel centers with the three inward half-planes.
+		// A repeated UV triangle can span several tiles. Only a single row span may wrap early.
+		const Vector2 points[] = { t0, t1, t2 };
+		Vector2 normals[3];
+		for (int i = 0; i < 3; ++i) {
+			Vector2 d = points[(i + 1) % 3] - points[i];
+			normals[i] = Vector2(-d.y, d.x).normalized() * (det > 0 ? 1 : -1);
+		}
+		const int y0 = (int)std::floor(mn.y) - pad, y1 = (int)std::ceil(mx.y) + pad;
+		for (int y = y0; y < y1; ++y) {
+			float left = mn.x - pad, right = mx.x + pad;
+			for (int i = 0; i < 3; ++i) {
+				const Vector2 n = normals[i];
+				const float offset = (y + 0.5f - points[i].y) * n.y + pad;
+				if (n.x > 0) {
+					left = MAX(left, points[i].x - offset / n.x);
+				} else if (n.x < 0) {
+					right = MIN(right, points[i].x - offset / n.x);
+				} else if (offset < 0) {
+					right = left - 1;
+					break;
 				}
+			}
+			if (right < left) {
+				continue;
+			}
+			const int x0 = (int)std::ceil(left - 0.5f);
+			const int x1 = MIN((int)std::floor(right - 0.5f), x0 + W - 1);
+			for (int x = x0; x <= x1; ++x) {
 				const int X = ((x % W) + W) % W, Y = ((y % H) + H) % H;
 				TPTile &tl = _tp_tile(ps.target, (Y / TILE) * tiles_x + X / TILE);
 				const int tw = MIN(TILE, W - (X / TILE) * TILE);

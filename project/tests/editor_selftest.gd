@@ -596,6 +596,102 @@ func _test_palette_delete() -> void:
 	check(grid.get_child_count() == 0, "deleting the last palette leaves an empty one")
 
 
+func _test_texture_fill(scene: Node) -> void:
+	var base := EditorInterface.get_base_control()
+	var m := MeshInstance3D.new()
+	m.name = "FillRegions%d" % Time.get_ticks_usec()
+	var prefix := m.name.to_snake_case() + "_"
+	var mat := StandardMaterial3D.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	# Two triangles split at their render vertices, a UV seam, and a point contact.
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-1,1,0), Vector3(1,1,0), Vector3(-1,-1,0),
+		Vector3(1,1,0), Vector3(1,-1,0), Vector3(-1,-1,0),
+		Vector3(1,1,0), Vector3(2,1,1), Vector3(1,-1,0),
+		Vector3(-2,1,0), Vector3(-1,2,0)])
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([
+		Vector2.ZERO, Vector2(0.5,0), Vector2(0,0.5),
+		Vector2(0.5,0), Vector2(0.5,0.5), Vector2(0,0.5),
+		Vector2(0.5,0.5), Vector2(1,0.5), Vector2(0.5,1),
+		Vector2(-0.25,0), Vector2(0,-0.25)])
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0,1,2, 3,4,5, 6,7,8, 0,9,10])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, mat)
+	m.mesh = mesh
+	scene.add_child(m)
+	m.owner = scene
+	await select_node(m)
+	m.global_basis = cam.global_basis
+	var pos := cam.unproject_position(m.to_global(Vector3(-0.4,0.4,0)))
+	base.find_child("InteractionMode", true, false).get_popup().id_pressed.emit(5)
+	await frames(3)
+	var radius := base.find_child("TPRadius", true, false)
+	var strength := base.find_child("TPStrength", true, false)
+	var r: float = radius.get_value()
+	var s: float = strength.get_value()
+	await move(pos)
+	var before := cam.global_transform
+	for pressed in [true, false]:
+		await button(pos, MOUSE_BUTTON_WHEEL_UP, pressed, false, true)
+		await button(pos, MOUSE_BUTTON_WHEEL_DOWN, pressed, false, false, true)
+	check(radius.get_value() > r and strength.get_value() < s and cam.global_transform.is_equal_approx(before), "texture brush wheel adjusts radius and strength without zoom")
+	radius.set_value(r)
+	strength.set_value(s)
+	var color: ColorPickerButton = base.find_child("TPColor", true, false)
+	var old := color.color
+	color.color = Color.BLACK
+	base.find_child("Tool32", true, false).pressed.emit()
+	check(radius.is_visible_in_tree() and not color.is_visible_in_tree() and not base.find_child("TPBlend", true, false).is_visible_in_tree(), "blur has no color or blend")
+	base.find_child("Tool34", true, false).pressed.emit()
+	check(color.is_visible_in_tree() and not radius.is_visible_in_tree() and not strength.is_visible_in_tree(), "picker shows sampled colors without brush settings")
+	base.find_child("Tool33", true, false).pressed.emit()
+	var region: OptionButton = base.find_child("TPRegion", true, false)
+	check(region.is_visible_in_tree() and strength.is_visible_in_tree() and not radius.is_visible_in_tree(), "fill has region and strength without radius")
+	var width := base.find_child("TPWidth", true, false)
+	var height := base.find_child("TPHeight", true, false)
+	var size := Vector2(width.get_value(), height.get_value())
+	width.set_value(32)
+	height.set_value(32)
+	base.find_child("TPNew", true, false).pressed.emit()
+	# Give the editor time to finish importing the new PNG before sending viewport clicks.
+	await frames(35)
+	var expected := [136, 256, 256, 392, 172]
+	for mode in expected.size():
+		region.select(mode)
+		await click(pos)
+		var tex := m.get_active_material(0) as BaseMaterial3D
+		if not tex or not tex.albedo_texture:
+			check(false, "fill material has a texture")
+			break
+		var path := tex.albedo_texture.resource_path
+		await _tp_file(path, true)
+		var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+		var n := 0
+		for y in 32:
+			for x in 32:
+				if img.get_pixel(x,y).r < 0.3:
+					n += 1
+		check(n == expected[mode], "fill %s covers %d texels (got %d)" % [region.get_item_text(mode), expected[mode], n])
+		await undo(m)
+	region.select(2)
+	base.find_child("Tool30", true, false).pressed.emit()
+	color.color = old
+	width.set_value(size.x)
+	height.set_value(size.y)
+	await key(KEY_TAB)
+	EditorInterface.get_selection().clear()
+	scene.remove_child(m)
+	m.queue_free()
+	await frames(2)
+	for f in DirAccess.get_files_at("res://tests"):
+		if f.begins_with(prefix):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path("res://tests/" + f))
+	EditorInterface.get_resource_filesystem().scan()
+	await frames(5)
+
+
 func _test_paint_materials(scene: Node) -> void:
 	var base := EditorInterface.get_base_control()
 	var m := HewnMesh3D.new()
@@ -8386,6 +8482,7 @@ func _run() -> void:
 		toaster.hide()
 	await _r88(scene)
 	await _test_paint_materials(scene)
+	await _test_texture_fill(scene)
 	await _r89(scene)
 	await select_node(r49_m)
 	# Shift+Alt on a selected loop: it goes again
