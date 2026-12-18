@@ -1982,20 +1982,20 @@ void HewnEditorPlugin::_apply_cutter() {
 	bool ok = false;
 	switch (cutter_op) {
 		case CUTTER_CUT:
-			result = hewn::csg::boolean(m, cutter, hewn::csg::SUBTRACT, &ok);
+			result = hewn::csg::boolean(m, cutter, hewn::csg::SUBTRACT, &ok, n->uv_transform());
 			break;
 		case CUTTER_SLICE: {
-			result = hewn::csg::boolean(m, cutter, hewn::csg::SUBTRACT, &ok);
+			result = hewn::csg::boolean(m, cutter, hewn::csg::SUBTRACT, &ok, n->uv_transform());
 			bool ok2 = false;
-			hewn::Mesh piece = hewn::csg::boolean(m, cutter, hewn::csg::INTERSECT, &ok2);
+			hewn::Mesh piece = hewn::csg::boolean(m, cutter, hewn::csg::INTERSECT, &ok2, n->uv_transform());
 			ok = ok && ok2;
 			hewn::ops::append(result, piece, Transform3D(), 0);
 		} break;
 		case CUTTER_JOIN:
-			result = hewn::csg::boolean(m, cutter, hewn::csg::UNION, &ok);
+			result = hewn::csg::boolean(m, cutter, hewn::csg::UNION, &ok, n->uv_transform());
 			break;
 		default:
-			result = hewn::csg::boolean(m, cutter, hewn::csg::INTERSECT, &ok);
+			result = hewn::csg::boolean(m, cutter, hewn::csg::INTERSECT, &ok, n->uv_transform());
 			break;
 	}
 	if (!ok) {

@@ -742,10 +742,13 @@ void HewnEditorPlugin::run_op(const String &p_op) {
 			return;
 		}
 		const Dictionary before = target->get_state();
+		const TypedArray<Material> old_mats = target->get_materials();
 		for (size_t i = 1; i < list.size(); i++) {
 			target->boolean_with(list[i], op);
 		}
 		ur->create_action("Hewn: Boolean");
+		ur->add_do_method(target, "set_materials", target->get_materials());
+		ur->add_undo_method(target, "set_materials", old_mats);
 		hw_undo_state(ur, true, target, target->get_state());
 		hw_undo_state(ur, false, target, before);
 		for (size_t i = 1; i < list.size(); i++) {
@@ -944,8 +947,11 @@ void HewnEditorPlugin::run_op(const String &p_op) {
 			return;
 		}
 		const Dictionary before = n->get_state();
+		const TypedArray<Material> old_mats = n->get_materials();
 		n->apply_modifier(idx);
 		ur->create_action("Hewn: Apply Modifier", UndoRedo::MERGE_DISABLE, n);
+		ur->add_do_method(n, "set_materials", n->get_materials());
+		ur->add_undo_method(n, "set_materials", old_mats);
 		ur->add_do_method(n, "set_modifiers", n->get_modifiers());
 		hw_undo_state(ur, true, n, n->get_state());
 		hw_undo_state(ur, false, n, before);
@@ -1001,8 +1007,11 @@ void HewnEditorPlugin::run_op(const String &p_op) {
 			ur->commit_action();
 			return;
 		}
+		const TypedArray<Material> old_mats = n->get_materials();
 		n->apply_modifiers();
 		ur->create_action("Hewn: Apply Modifiers", UndoRedo::MERGE_DISABLE, n);
+		ur->add_do_method(n, "set_materials", n->get_materials());
+		ur->add_undo_method(n, "set_materials", old_mats);
 		ur->add_do_method(n, "set_modifiers", TypedArray<HewnModifier>());
 		hw_undo_state(ur, true, n, n->get_state());
 		hw_undo_state(ur, false, n, before);

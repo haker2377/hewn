@@ -300,7 +300,9 @@ bool HewnEditorPlugin::_run_pending() {
 			ur->add_undo_method(b, "set_owner", b->get_owner());
 			ur->add_undo_reference(b);
 		}
-		for (int f : hewn::ops::bridge_loops(a->get_data(), la, lb)) {
+		const auto made = hewn::ops::bridge_loops(a->get_data(), la, lb);
+		hewn::continue_uvs(a->get_data(), made, a->uv_transform());
+		for (int f : made) {
 			a->get_data().faces[f].role = hewn::ROLE_OPENING; // (the passage's sides: the hotspot cells for openings)
 		}
 		a->commit(true);
@@ -372,7 +374,7 @@ bool HewnEditorPlugin::_run_pending() {
 					F.material = mat;
 				}
 				bool ok = false;
-				hewn::Mesh r = hewn::csg::boolean(result, solid, room ? hewn::csg::UNION : hewn::csg::SUBTRACT, &ok);
+				hewn::Mesh r = hewn::csg::boolean(result, solid, room ? hewn::csg::UNION : hewn::csg::SUBTRACT, &ok, m->uv_transform());
 				if (ok) {
 					result = r;
 				}
@@ -413,7 +415,8 @@ bool HewnEditorPlugin::_run_pending() {
 				for (const std::vector<hewn::ops::CutPlane> &part : to_local(pending_parts, m->get_global_transform())) {
 					planes.insert(planes.end(), part.begin(), part.end());
 				}
-				hewn::ops::alcove(m->get_data(), l.second, pending_depth, planes.empty() ? nullptr : &planes);
+				const auto made = hewn::ops::alcove(m->get_data(), l.second, pending_depth, planes.empty() ? nullptr : &planes);
+				hewn::continue_uvs(m->get_data(), made, m->uv_transform());
 			} else {
 				hewn::ops::fill_loop(m->get_data(), l.second);
 			}

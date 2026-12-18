@@ -337,6 +337,10 @@ int paraxial_index(const Vector3 &n, int p_keep = -1);
 // Each world-UV face keeps its axis while the face turns, up to the point where another axis is strictly closer
 // (a face sheared to exactly 45 degrees still shows the old projection).
 void update_paraxial_axes(Mesh &m, const Transform3D &xf);
+// Carry fitted projections through topology changes, retaining the original corner mapping
+// only where the new bounds would change it.
+std::vector<std::vector<Vector2>> fitted_uvs(const Mesh &m, const Transform3D &xf);
+void restore_fitted_uvs(Mesh &m, const Transform3D &xf, const std::vector<char> &skip = {});
 // Computes final per-corner UVs for every face. `xf` is the node global transform (for world-space UVs).
 void compute_uvs(const Mesh &m, const Transform3D &xf, std::vector<std::vector<Vector2>> &out);
 // Alt+click: face `dst` gets the texture settings of `src` (and its material); on a neighbor the
@@ -721,7 +725,7 @@ struct CutPlane {
 // Removes the surface inside the volume (a union of convex parts) from the faces (empty = all): faces
 // crossing it are split, their neighbors get the new vertices (no T-junctions). Returns the new holes
 // as loops in cap order (like a face that would close them).
-std::vector<std::vector<int>> cut_volumes(Mesh &m, const std::vector<int> &faces, const std::vector<std::vector<CutPlane>> &parts);
+std::vector<std::vector<int>> cut_volumes(Mesh &m, const std::vector<int> &faces, const std::vector<std::vector<CutPlane>> &parts, const Transform3D &xf = Transform3D());
 // builders without "Keep Overlap Faces": where faces of `add` lie on faces of `m` turned the other
 // way, both are cut away (two touching boxes grow together, two rooms open into each other).
 void merge_touching(Mesh &m, Mesh &add, float eps);
@@ -790,7 +794,7 @@ enum Op {
 };
 // Both meshes must be closed. Result faces keep the attributes of the faces they came from.
 // r_ok is false (and `a` is returned) for flat operands or when the work budget runs out.
-Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok = nullptr);
+Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok = nullptr, const Transform3D &xf = Transform3D());
 } // namespace csg
 
 // ---------- shapes ----------

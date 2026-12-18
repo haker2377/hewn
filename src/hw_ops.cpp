@@ -28,6 +28,8 @@ struct Corner {
 	Color c = Color(1, 1, 1, 1);
 	Color cu[4]; // CUSTOM0..3 (with has_cu)
 	bool has_cu = false;
+	Vector2 uv2;
+	bool has_uv2 = false;
 };
 
 std::vector<Corner> corners_of(const Face &f) {
@@ -35,6 +37,10 @@ std::vector<Corner> corners_of(const Face &f) {
 	for (size_t i = 0; i < f.v.size(); i++) {
 		out[i].v = f.v[i];
 		out[i].uv = i < f.uv.size() ? f.uv[i] : Vector2();
+		if (f.uv2.size() == f.v.size()) {
+			out[i].uv2 = f.uv2[i];
+			out[i].has_uv2 = true;
+		}
 		out[i].c = i < f.col.size() ? f.col[i] : Color(1, 1, 1, 1);
 		if (f.cust.size() >= (i + 1) * 4) {
 			out[i].has_cu = true;
@@ -52,6 +58,9 @@ Face face_from(const std::vector<Corner> &cs, const Face &attrs) {
 	f.manual_uv = attrs.manual_uv;
 	f.v.resize(cs.size());
 	f.uv.resize(cs.size());
+	if (!cs.empty() && std::all_of(cs.begin(), cs.end(), [](const Corner &c) { return c.has_uv2; })) {
+		for (const Corner &c : cs) f.uv2.push_back(c.uv2);
+	}
 	f.col.resize(cs.size());
 	bool cu = false;
 	for (size_t i = 0; i < cs.size(); i++) {
@@ -75,6 +84,8 @@ Corner lerp_corner(const Corner &a, const Corner &b, float t, int v) {
 	Corner c;
 	c.v = v;
 	c.uv = a.uv.lerp(b.uv, t);
+	c.has_uv2 = a.has_uv2 && b.has_uv2;
+	if (c.has_uv2) c.uv2 = a.uv2.lerp(b.uv2, t);
 	c.c = a.c.lerp(b.c, t);
 	c.has_cu = a.has_cu || b.has_cu;
 	for (int k = 0; k < 4; k++) {
@@ -520,6 +531,8 @@ Corner corner_by_weights(const std::vector<Corner> &cs, const std::vector<float>
 	}
 	for (size_t i = 0; i < cs.size() && i < w.size(); i++) {
 		out.uv += cs[i].uv * w[i];
+		out.has_uv2 = (i == 0 || out.has_uv2) && cs[i].has_uv2;
+		out.uv2 += cs[i].uv2 * w[i];
 		out.c = out.c + cs[i].c * w[i];
 		out.has_cu = out.has_cu || cs[i].has_cu;
 		for (int k = 0; k < 4; k++) {
@@ -3646,7 +3659,9 @@ void insert_on_edge(Mesh &m, int a, int b, const std::vector<std::pair<float, in
 				const std::pair<float, int> &p = fwd ? pts[k] : pts[pts.size() - 1 - k];
 				const float t = fwd ? p.first : 1.0f - p.first;
 				const Corner c = lerp_corner(ca, cb, t, p.second);
-				F.insert_corner(at++, c.v, c.uv, c.c);
+				F.insert_corner(at, c.v, c.uv, c.c);
+				if (c.has_uv2) F.uv2[at] = c.uv2;
+				++at;
 			}
 			break; // an edge appears at most once per face
 		}
@@ -6215,9 +6230,12 @@ void join_t_corners(Mesh &m, const std::vector<int> &p_faces) {
 			std::sort(on.begin(), on.end());
 			F.ensure_attrs();
 			const Vector2 ua = F.uv[i], ub = F.uv[(i + 1) % F.size()];
+			const Vector2 ua2 = F.uv2.empty() ? Vector2() : F.uv2[i];
+			const Vector2 ub2 = F.uv2.empty() ? Vector2() : F.uv2[(i + 1) % F.size()];
 			const Color ca = F.col[i], cb = F.col[(i + 1) % F.size()];
 			for (size_t k = 0; k < on.size(); k++) {
 				F.insert_corner(i + 1 + (int)k, on[k].second, ua.lerp(ub, on[k].first), ca.lerp(cb, on[k].first));
+				if (!F.uv2.empty()) F.uv2[i + 1 + k] = ua2.lerp(ub2, on[k].first);
 			}
 			i += (int)on.size();
 		}
@@ -6763,7 +6781,24 @@ Vector3 loop_center(const Mesh &m, const std::vector<int> &loop) {
 
 } // namespace
 
-std::vector<std::vector<int>> cut_volumes(Mesh &m, const std::vector<int> &p_faces, const std::vector<std::vector<CutPlane>> &p_parts) {
+static bool cut_uv_continuous(const Face &a, const Face &b, const Edge &edge) {
+	if (a.manual_uv != b.manual_uv || a.uv_group != b.uv_group || a.uv2.empty() != b.uv2.empty()) return false;
+	if (!a.manual_uv) {
+		const UVParams &p = a.uvp, &q = b.uvp;
+		if (p.fill != q.fill || p.world != q.world || p.scale != q.scale || p.rotation != q.rotation || p.offset != q.offset ||
+				p.flip_u != q.flip_u || p.flip_v != q.flip_v || p.swap != q.swap || p.axis != q.axis || p.face_aligned != q.face_aligned) return false;
+	}
+	if (!a.manual_uv && a.uv2.empty() && a.uvp.fill == UV_FILL_TILE) return true;
+	for (int v : { edge.a, edge.b }) {
+		const size_t i = std::find(a.v.begin(), a.v.end(), v) - a.v.begin();
+		const size_t j = std::find(b.v.begin(), b.v.end(), v) - b.v.begin();
+		if ((a.manual_uv || a.uvp.fill != UV_FILL_TILE) && (i >= a.uv.size() || j >= b.uv.size() || !a.uv[i].is_equal_approx(b.uv[j]))) return false;
+		if (!a.uv2.empty() && (i >= a.uv2.size() || j >= b.uv2.size() || !a.uv2[i].is_equal_approx(b.uv2[j]))) return false;
+	}
+	return true;
+}
+
+std::vector<std::vector<int>> cut_volumes(Mesh &m, const std::vector<int> &p_faces, const std::vector<std::vector<CutPlane>> &p_parts, const Transform3D &xf) {
 	std::vector<std::vector<int>> out;
 	if (m.faces.empty() || p_parts.empty()) {
 		return out;
@@ -6776,6 +6811,11 @@ std::vector<std::vector<int>> cut_volumes(Mesh &m, const std::vector<int> &p_fac
 	const float eps = std::max(1e-6f, (mx - mn).length() * 1e-6f);
 	const float snap = 1e-3f; // (a millimeter: what float drift and typed sizes leave between planes)
 	const int first_new = (int)m.pos.size();
+	auto fitted = fitted_uvs(m, xf);
+	for (size_t i = 0; i < fitted.size(); ++i) {
+		Face &f = m.faces[i];
+		if (!f.manual_uv && f.uvp.fill != UV_FILL_TILE) f.uv = std::move(fitted[i]);
+	}
 	const std::vector<std::pair<Vector3, Vector3>> old_border = border_segments(m);
 	// the faces that may be cut: the subset (tag 2 marks it while faces are split and removed)
 	for (int f = 0; f < (int)m.faces.size(); f++) {
@@ -6946,6 +6986,7 @@ std::vector<std::vector<int>> cut_volumes(Mesh &m, const std::vector<int> &p_fac
 				const int f = ef[0], g = ef[1];
 				const bool joinable = (on[f] && on[g]) || (!edge_of_hole[f] && !edge_of_hole[g]);
 				if (f == g || !joinable || touched[f] || touched[g] || m.faces[f].material != m.faces[g].material ||
+						!cut_uv_continuous(m.faces[f], m.faces[g], t.edges[e]) ||
 						face_normal(m, m.faces[f]).dot(face_normal(m, m.faces[g])) < 0.9999f) {
 					continue;
 				}
@@ -6988,6 +7029,7 @@ std::vector<std::vector<int>> cut_volumes(Mesh &m, const std::vector<int> &p_fac
 			}
 		}
 	}
+	if (!fitted.empty()) restore_fitted_uvs(m, xf);
 	if (!removed) {
 		return out;
 	}
@@ -7046,6 +7088,8 @@ std::vector<int> bridge_loops(Mesh &m, const std::vector<int> &p_a, const std::v
 	auto add = [&](const std::vector<int> &v) {
 		Face f = make_face(v, fa >= 0 ? &tmpl : nullptr);
 		f.manual_uv = false;
+		f.uv_group = 0;
+		f.uvp.axis = -1;
 		if (clean_face(f)) {
 			out.push_back((int)m.faces.size());
 			m.faces.push_back(f);
@@ -7356,12 +7400,16 @@ std::vector<int> alcove(Mesh &m, const std::vector<int> &p_loop, float p_depth, 
 		const int j = (i + 1) % n;
 		Face f = make_face({ A[j], A[i], B[i], B[j] }, tf >= 0 ? &tmpl : nullptr);
 		f.manual_uv = false;
+		f.uv_group = 0;
+		f.uvp.axis = -1;
 		f.role = ROLE_OPENING; // (its sides: the hotspot cells for openings; its back stays a wall)
 		out.push_back((int)m.faces.size());
 		m.faces.push_back(f);
 	}
 	Face c = make_face(std::vector<int>(B.rbegin(), B.rend()), tf >= 0 ? &tmpl : nullptr);
 	c.manual_uv = false;
+	c.uv_group = 0;
+	c.uvp.axis = -1;
 	out.push_back((int)m.faces.size());
 	m.faces.push_back(c);
 	return out;

@@ -146,7 +146,9 @@ private:
 	bool csg_model = false;
 	bool csg_inverted = false;
 	int brush_operation = BOOLEAN_UNION;
-	mutable std::vector<Ref<Material>> csg_materials; // the brushes' materials, after our own slots
+	mutable std::vector<Ref<Material>> csg_materials; // temporary slots for brushes and live booleans
+	void _bake_boolean_materials();
+	void _map_boolean_materials(hewn::Mesh &operand, const HewnMesh3D *other, const hewn::Mesh &base) const;
 	void _apply_brushes(hewn::Mesh &r_mesh) const;
 	void _update_brush_display();
 	std::vector<std::pair<ObjectID, std::pair<uint64_t, Transform3D>>> bool_signature; // operands at the last build
@@ -291,7 +293,7 @@ public:
 	static int mesh_cutter_count;
 	PackedStringArray _get_configuration_warnings() const override;
 	void add_boolean(HewnMesh3D *p_other, int p_op); // non-destructive (boolean_with bakes)
-	static bool boolean_step(hewn::Mesh &r_mesh, const hewn::Mesh &p_other, int p_op); // (bounds check first)
+	static bool boolean_step(hewn::Mesh &r_mesh, const hewn::Mesh &p_other, int p_op, const Transform3D &xf); // (bounds check first)
 	void set_csg_model(bool p_on);
 	bool is_csg_model() const;
 	void set_csg_inverted(bool p_on);

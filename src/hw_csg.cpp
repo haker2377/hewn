@@ -23,7 +23,8 @@ struct V {
 	Vector3 p;
 	Vector2 uv;
 	Color c;
-	V lerp(const V &o, float t) const { return V{ p.lerp(o.p, t), uv.lerp(o.uv, t), c.lerp(o.c, t) }; }
+	Vector2 uv2;
+	V lerp(const V &o, float t) const { return V{ p.lerp(o.p, t), uv.lerp(o.uv, t), c.lerp(o.c, t), uv2.lerp(o.uv2, t) }; }
 };
 
 struct Plane {
@@ -245,7 +246,7 @@ struct Node {
 	}
 };
 
-void to_polys(const Mesh &m, int src_offset, std::vector<Poly> &out) {
+void to_polys(const Mesh &m, int src_offset, std::vector<Poly> &out, const std::vector<std::vector<Vector2>> &fitted) {
 	std::vector<Vector3> pts;
 	std::vector<int> tris;
 	for (size_t f = 0; f < m.faces.size(); f++) {
@@ -258,7 +259,8 @@ void to_polys(const Mesh &m, int src_offset, std::vector<Poly> &out) {
 			Poly p;
 			for (int c = 0; c < 3; c++) {
 				const int i = tris[k + c];
-				p.v.push_back(V{ pts[i], F.uv[i], F.col[i] });
+				const Vector2 uv = !F.manual_uv && F.uvp.fill != UV_FILL_TILE ? fitted[f][i] : F.uv[i];
+				p.v.push_back(V{ pts[i], uv, F.col[i], F.uv2.empty() ? Vector2() : F.uv2[i] });
 			}
 			if (!make_plane(p.v, p.plane)) {
 				continue;
@@ -271,7 +273,7 @@ void to_polys(const Mesh &m, int src_offset, std::vector<Poly> &out) {
 
 bool same_uvp(const UVParams &a, const UVParams &b) {
 	return a.scale == b.scale && a.offset == b.offset && a.rotation == b.rotation && a.fill == b.fill && a.world == b.world &&
-			a.flip_u == b.flip_u && a.flip_v == b.flip_v && a.swap == b.swap && a.face_aligned == b.face_aligned;
+			a.flip_u == b.flip_u && a.flip_v == b.flip_v && a.swap == b.swap && a.axis == b.axis && a.face_aligned == b.face_aligned;
 }
 
 // Pieces of one source face always merge; pieces of different faces merge when coplanar with equal auto-UV attributes.
@@ -284,6 +286,7 @@ bool compatible(const Mesh &m, int f, int g, const std::vector<int> &src, const 
 		return false; // (faces away from the operation keep their outlines: no merging into the neighbors)
 	}
 	const Face &A = m.faces[f], &B = m.faces[g];
+	if (!A.uv2.empty() || !B.uv2.empty() || A.uvp.fill != UV_FILL_TILE || B.uvp.fill != UV_FILL_TILE) return false;
 	if (A.manual_uv || B.manual_uv || A.material != B.material || A.smooth != B.smooth || A.uv_group != B.uv_group || !same_uvp(A.uvp, B.uvp)) {
 		return false;
 	}
@@ -394,6 +397,7 @@ void merge_fragments(Mesh &m, std::vector<int> &src, const std::vector<char> &lo
 				const Face &F = m.faces[it->second.f];
 				nf2.v.push_back(v);
 				nf2.uv.push_back(F.uv[it->second.i]);
+				if (!F.uv2.empty()) nf2.uv2.push_back(F.uv2[it->second.i]);
 				nf2.col.push_back(F.col[it->second.i]);
 				v = it->second.b;
 				if (v == start) {
@@ -529,6 +533,7 @@ void merge_pairs(Mesh &m, std::vector<int> &src, const std::vector<char> &locked
 				const Face &F = m.faces[it->second.f];
 				nf.v.push_back(v);
 				nf.uv.push_back(F.uv[it->second.i]);
+				if (!F.uv2.empty()) nf.uv2.push_back(F.uv2[it->second.i]);
 				nf.col.push_back(F.col[it->second.i]);
 				v = it->second.b;
 				if (v == start) {
@@ -560,7 +565,7 @@ void merge_pairs(Mesh &m, std::vector<int> &src, const std::vector<char> &locked
 
 } // namespace
 
-Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok) {
+Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok, const Transform3D &xf) {
 	g_work = 0;
 	if (r_ok) {
 		*r_ok = false;
@@ -584,8 +589,10 @@ Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok) {
 	}
 	HW_PROF_BEGIN(cs_polys);
 	std::vector<Poly> pa, pb;
-	to_polys(a, 0, pa);
-	to_polys(b, (int)a.faces.size(), pb);
+	const auto fit_a = fitted_uvs(a, xf);
+	const auto fit_b = fitted_uvs(b, xf);
+	to_polys(a, 0, pa, fit_a);
+	to_polys(b, (int)a.faces.size(), pb, fit_b);
 	std::vector<const Face *> attrs;
 	for (const Face &f : a.faces) {
 		attrs.push_back(&f);
@@ -666,6 +673,7 @@ Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok) {
 			Face F = a.faces[f];
 			F.ensure_attrs();
 			Face nf = F;
+			if (!F.manual_uv && F.uvp.fill != UV_FILL_TILE) nf.uv = fit_a[f];
 			nf.v.clear();
 			for (int v : F.v) {
 				nf.v.push_back(out.add_vertex(a.pos[v]));
@@ -697,7 +705,10 @@ Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok) {
 		Face f;
 		f.copy_attrs_from(attr);
 		f.manual_uv = attr.manual_uv;
-		if (p.src >= (int)a.faces.size() && !attr.manual_uv && !near_a.empty()) {
+		const bool inherit_material = f.material < 0;
+		if (inherit_material) f.material = a.faces.front().material;
+		const bool inherit_uv = !attr.manual_uv && attr.uvp.fill == UV_FILL_TILE;
+		if (p.src >= (int)a.faces.size() && (inherit_uv || inherit_material) && !near_a.empty()) {
 			Vector3 c;
 			for (const V &x : p.v) {
 				c += x.p;
@@ -712,12 +723,18 @@ Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok) {
 					best = (int)k;
 				}
 			}
-			f.uvp = a.faces[near_a[best]].uvp;
-			f.uvp.axis = -1; // (its own projection axis: picked for its own normal)
+			const Face &source = a.faces[near_a[best]];
+			if (inherit_material) f.material = source.material;
+			if (inherit_uv) {
+				f.uvp = source.uvp;
+				f.uv_group = 0;
+				f.uvp.axis = -1; // project along the new wall's normal
+			}
 		}
 		for (const V &x : p.v) {
 			f.v.push_back(out.add_vertex(x.p));
 			f.uv.push_back(x.uv);
+			if (!attr.uv2.empty()) f.uv2.push_back(x.uv2);
 			f.col.push_back(x.c);
 			mn = mn.min(x.p);
 			mx = mx.max(x.p);
@@ -769,6 +786,12 @@ Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok) {
 		}
 	}
 	merge_fragments(out, src, keep);
+	if (!fit_a.empty() || !fit_b.empty()) {
+		// New walls that inherited a projection have no previous fit of their own.
+		std::vector<char> skip(out.faces.size());
+		for (size_t i = 0; i < src.size(); ++i) skip[i] = attrs[src[i]]->uvp.fill == UV_FILL_TILE;
+		restore_fitted_uvs(out, xf, skip);
+	}
 	HW_PROF_END(cs_merge, "csg merge");
 	HW_PROF_BEGIN(cs_clean2);
 	cleanup(out);
@@ -813,12 +836,14 @@ Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok) {
 				Face nf = F;
 				nf.v.clear();
 				nf.uv.clear();
+				nf.uv2.clear();
 				nf.col.clear();
 				F.ensure_attrs();
 				for (int i = 0; i < F.size(); i++) {
 					if (!drop[F.v[i]]) {
 						nf.v.push_back(F.v[i]);
 						nf.uv.push_back(F.uv[i]);
+						if (!F.uv2.empty()) nf.uv2.push_back(F.uv2[i]);
 						nf.col.push_back(F.col[i]);
 					}
 				}

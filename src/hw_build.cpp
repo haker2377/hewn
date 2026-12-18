@@ -292,6 +292,43 @@ void compute_uvs(const Mesh &m, const Transform3D &xf, std::vector<std::vector<V
 	recenter_world_uvs(m, out);
 }
 
+std::vector<std::vector<Vector2>> fitted_uvs(const Mesh &m, const Transform3D &xf) {
+	std::vector<std::vector<Vector2>> uv;
+	for (const Face &f : m.faces) {
+		if (!f.manual_uv && f.uvp.fill != UV_FILL_TILE) {
+			compute_uvs(m, xf, uv);
+			break;
+		}
+	}
+	return uv;
+}
+
+void restore_fitted_uvs(Mesh &m, const Transform3D &xf, const std::vector<char> &skip) {
+	const auto projected = fitted_uvs(m, xf);
+	if (projected.empty()) return;
+	std::unordered_set<int> groups;
+	std::vector<char> changed(m.faces.size());
+	for (size_t i = 0; i < m.faces.size(); ++i) {
+		const Face &f = m.faces[i];
+		if ((!skip.empty() && skip[i]) || f.manual_uv || f.uvp.fill == UV_FILL_TILE || f.uv.size() != projected[i].size()) continue;
+		for (size_t j = 0; j < f.uv.size(); ++j) {
+			if (f.uv[j].distance_squared_to(projected[i][j]) > 1e-10f) {
+				changed[i] = 1;
+				if (f.uv_group > 0) groups.insert(f.uv_group);
+				break;
+			}
+		}
+	}
+	for (size_t i = 0; i < m.faces.size(); ++i) {
+		Face &f = m.faces[i];
+		if (!changed[i] && !groups.count(f.uv_group)) continue;
+		if (f.manual_uv || (!skip.empty() && skip[i])) continue;
+		if (f.uvp.fill == UV_FILL_TILE) f.uv = projected[i];
+		f.manual_uv = true;
+		f.uv_group = 0;
+	}
+}
+
 // The planar projection of a point of a face (before its UV parameters), as compute_uvs does it.
 static Vector2 raw_uv(const Mesh &m, const Face &F, const Transform3D &xf, const Vector3 &p_local) {
 	Vector3 n = face_normal_raw(m, F);

@@ -505,6 +505,38 @@ bool HewnCutter3D::side_lining(const std::vector<HewnMesh3D *> &p_meshes, const 
 	return !p_meshes.empty() && csg_corridor(p_meshes, p_parts, p_material, r_out);
 }
 
+// Match the opening to the cut rim, including walls with several materials. The
+// cutter can split a side differently from the wall, so a shared edge is optional.
+static void lining_projection(hewn::Mesh &sides, const hewn::Mesh &wall) {
+	hewn::Topology t;
+	t.build(wall);
+	std::vector<int> rim;
+	for (size_t i = 0; i < t.edges.size(); ++i) {
+		if (t.edge_faces[i].size() == 1) rim.push_back((int)i);
+	}
+	for (hewn::Face &side : sides.faces) {
+		const Vector3 center = hewn::face_center(sides, side);
+		int best = -1;
+		float dist = 1e30f;
+		for (int i : rim) {
+			const auto &e = t.edges[i];
+			const Vector3 a = wall.pos[e.a], ab = wall.pos[e.b] - a;
+			const float u = CLAMP((center - a).dot(ab) / MAX(1e-20f, ab.length_squared()), 0.0f, 1.0f);
+			const float d = center.distance_squared_to(a + ab * u);
+			if (d < dist) {
+				best = t.edge_faces[i][0];
+				dist = d;
+			}
+		}
+		if (best < 0) continue;
+		const hewn::Face &source = wall.faces[best];
+		side.material = source.material;
+		side.uvp = source.uvp;
+		side.uvp.axis = -1;
+		side.uv_group = 0;
+	}
+}
+
 int HewnCutter3D::attach_sides(const std::vector<HewnMesh3D *> &p_meshes, const hewn::Mesh &p_world) {
 	int added = 0;
 	std::vector<hewn::Mesh> per(p_meshes.size());
@@ -545,8 +577,16 @@ int HewnCutter3D::attach_sides(const std::vector<HewnMesh3D *> &p_meshes, const 
 			continue;
 		}
 		hewn::Mesh &d = p_meshes[i]->get_data();
-		hewn::ops::append(d, per[i], p_meshes[i]->get_global_transform().affine_inverse(), 0);
-		hewn::weld_by_distance(d, 1e-4f); // (joined to the hole's edges: one closed mesh again)
+		hewn::ops::transform(per[i], p_meshes[i]->get_global_transform().affine_inverse());
+		lining_projection(per[i], d);
+		const int first = (int)d.faces.size();
+		hewn::ops::append(d, per[i], Transform3D(), 0);
+		hewn::weld_by_distance(d, 1e-4f); // join the sides to the hole
+		if (d.faces.size() == first + per[i].faces.size()) {
+			std::vector<int> made;
+			for (int f = first; f < (int)d.faces.size(); ++f) made.push_back(f);
+			hewn::continue_uvs(d, made, p_meshes[i]->uv_transform());
+		}
 		p_meshes[i]->commit();
 		added += (int)per[i].faces.size();
 	}
@@ -734,7 +774,7 @@ TypedArray<Node> HewnCutter3D::apply() {
 				p.d = p.n.dot(pt);
 			}
 		}
-		hewn::ops::cut_volumes(m->get_data(), {}, local);
+		hewn::ops::cut_volumes(m->get_data(), {}, local, m->uv_transform());
 		hewn::remove_unused_vertices(m->get_data());
 		out.push_back(m);
 	}
@@ -854,7 +894,14 @@ void HewnCutter3D::_update_lining() {
 			by_sides = csg_corridor(cut, wp, mat, corridor) && !corridor.faces.empty();
 		}
 		if (by_sides) {
-			// (made above)
+			lining_projection(corridor, all);
+			// Join only the temporary copy so corner UVs can continue across matching edges.
+			const int first = (int)all.faces.size();
+			hewn::ops::append(all, corridor, Transform3D(), 0);
+			hewn::weld_by_distance(all, 1e-4f);
+			if (all.faces.size() == first + corridor.faces.size()) {
+				for (int f = first; f < (int)all.faces.size(); ++f) made.push_back(f);
+			}
 		} else if (loops.size() == 2 && lining != LINING_ALCOVE) {
 			made = hewn::ops::bridge_loops(all, loops[0], loops[1]);
 			for (int f : made) {
@@ -885,7 +932,20 @@ void HewnCutter3D::_update_lining() {
 	if (lining_mesh->get_collision_mode() != cmode) {
 		lining_mesh->set_collision_mode(cmode);
 	}
-	hewn::Mesh lm = by_sides ? corridor : made.empty() ? hewn::Mesh() : hewn::ops::extract_faces(all, made);
+	if (!made.empty()) hewn::continue_uvs(all, made, Transform3D());
+	if (by_sides && made.size() == corridor.faces.size()) {
+		// Transfer only the mapping. The temporary weld must not change the lining geometry.
+		for (size_t i = 0; i < made.size(); ++i) {
+			auto &dst = corridor.faces[i];
+			const auto &src = all.faces[made[i]];
+			if (src.size() != dst.size()) continue;
+			dst.uvp = src.uvp;
+			dst.manual_uv = src.manual_uv;
+			dst.uv = src.uv;
+			dst.material = src.material;
+		}
+	}
+	hewn::Mesh lm = by_sides ? std::move(corridor) : hewn::ops::extract_faces(all, made);
 	hewn::ops::transform(lm, get_global_transform().affine_inverse());
 	lining_mesh->set_materials(mats);
 	lining_mesh->get_data() = lm;

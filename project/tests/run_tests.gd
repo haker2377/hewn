@@ -870,6 +870,7 @@ func _run() -> void:
 	r28c.free()
 
 	_test_locked_drag()
+	_test_cut_mapping()
 
 	# --- cuts on rooms: a door with an alcove, a corridor between cut_two rooms
 	var cut_room := make(1)
@@ -1712,6 +1713,119 @@ func _test_new_tools() -> void:
 	ps.set_state(st2)
 	check(absf(analyze(ps).volume - 1.5) < 1e-4, "poly shape state restore")
 	ps.free()
+
+
+func _test_cut_mapping() -> void:
+	# The top face has a separate UV2 island. Check every corner, including off-center cuts.
+	for op in [-1, 0, 1, 2]:
+		for mapping in [0, 1, 2, 3]:
+			var a := make(1)
+			var b := make(1)
+			b.position = Vector3(0.1, 0.5, 0)
+			b.scale = Vector3(0.4, 1, 0.4)
+			var state := a.get_state()
+			var uv := PackedVector2Array()
+			var flags: PackedInt32Array = state.face_flags
+			var top := -1
+			for f in a.get_face_count():
+				if a.get_face_normal(f).y > 0.99:
+					top = f
+				flags[f] |= (1 << 24) | (1 if mapping == 3 else mapping << 8)
+				for v in a.get_face(f):
+					var pt := a.get_vertex(v)
+					uv.append(Vector2(pt.x + f * 2, pt.z + 3))
+			state.face_flags = flags
+			state.face_uvs = uv
+			state.face_uv2 = uv
+			a.set_state(state)
+			var original := a.get_face_uvs(top)
+			var center := Vector2.ZERO
+			var dx := Vector2.ZERO
+			var dz := Vector2.ZERO
+			for i in original.size():
+				var p := a.get_vertex(a.get_face(top)[i])
+				center += original[i] / 4.0
+				dx += original[i] * p.x
+				dz += original[i] * p.z
+			if op < 0:
+				a.cut_box(AABB(Vector3(0.2, 0, -0.6), Vector3(0.4, 1, 1.2)))
+			else:
+				a.boolean_with(b, op)
+			var corners := 0
+			var first := true
+			var second := true
+			for f in a.get_face_count():
+				if not is_equal_approx(a.get_face_center(f).y, 0.5) or a.get_face_normal(f).y < 0.99:
+					continue
+				var ids := a.get_face(f)
+				var u := a.get_face_uvs(f)
+				var u2 := a.get_face_uv2(f)
+				for i in ids.size():
+					var p := a.get_vertex(ids[i])
+					corners += 1
+					first = first and u[i].distance_to(center + dx * p.x + dz * p.z) < 0.0001
+					second = second and u2.size() == ids.size() and u2[i].distance_to(Vector2(p.x + top * 2, p.z + 3)) < 0.0001
+			check(corners > 0 and first, "Cut %d mapping %d preserves UV1" % [op, mapping])
+			check(corners > 0 and second, "Cut %d mapping %d preserves UV2" % [op, mapping])
+			a.free()
+			b.free()
+	for live in [false, true]:
+		var a := make(1)
+		var b := make(1)
+		var ma := StandardMaterial3D.new()
+		var mb := StandardMaterial3D.new()
+		a.set_materials([ma])
+		b.set_materials([mb])
+		b.position.x = 0.6
+		if live:
+			a.add_boolean(b, HewnMesh3D.BOOLEAN_UNION)
+			check(a.get_materials().size() == 1 and a.mesh.get_surface_count() == 2, "Live boolean uses temporary material slots")
+			a.apply_modifiers()
+		else:
+			a.boolean_with(b, HewnMesh3D.BOOLEAN_UNION)
+		var found := 0
+		for f in a.get_face_count():
+			if a.get_face_normal(f).x > 0.99 and mat_of(a, f) == mb:
+				found |= 1
+			if a.get_face_normal(f).x < -0.99 and mat_of(a, f) == ma:
+				found |= 2
+		check(found == 3, "Boolean preserves both slot zero materials, live %s" % live)
+		a.free()
+		b.free()
+
+	var wall := make(1)
+	wall.position.x = 150
+	var paint := StandardMaterial3D.new()
+	wall.set_materials([paint])
+	wall.set_world_uv_all(3.0)
+	var cutter := HewnCutter3D.new()
+	cutter.size = Vector3(0.4, 2, 0.6)
+	cutter.position = wall.position
+	root.add_child(cutter)
+	cutter.lining = HewnCutter3D.LINING_CORRIDOR
+	cutter.update_lining()
+	var lining := cutter.get_lining_mesh()
+	var good := lining != null and lining.get_face_count() >= 4
+	if good:
+		for f in lining.get_face_count():
+			good = good and mat_of(lining, f) == paint
+			var ids := lining.get_face(f)
+			var coords := lining.get_face_uvs(f)
+			for i in ids.size():
+				var length := lining.get_vertex(ids[i]).distance_to(lining.get_vertex(ids[i - 1]))
+				good = good and absf(coords[i].distance_to(coords[i - 1]) - 3.0 * length) < 0.0001
+	check(good, "Cutter lining inherits wall material and world UV density")
+	cutter.free()
+	var tool := make(1)
+	tool.position = wall.position
+	tool.scale = Vector3(0.4, 2, 0.6)
+	wall.boolean_with(tool, HewnMesh3D.BOOLEAN_SUBTRACT)
+	var painted := wall.get_face_count() > 6
+	for f in wall.get_face_count():
+		painted = painted and mat_of(wall, f) == paint
+	check(painted, "Untextured boolean cutter inherits the wall material")
+	tool.free()
+	wall.free()
 
 
 func _test_locked_drag() -> void:

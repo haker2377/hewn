@@ -1850,7 +1850,7 @@ void HewnMesh3D::_apply_cutters(hewn::Mesh &r_mesh) const {
 				p.d = p.n.dot(pt);
 			}
 		}
-		hewn::ops::cut_volumes(r_mesh, {}, parts);
+		hewn::ops::cut_volumes(r_mesh, {}, parts, uv_transform());
 	}
 	if (mesh_cutter_count <= 0) {
 		return;
@@ -1867,11 +1867,12 @@ void HewnMesh3D::_apply_cutters(hewn::Mesh &r_mesh) const {
 		}
 		for (const hewn::Face &F : mc->data.faces) {
 			hewn::Face nf;
-			nf.v = F.v; // (its own look: the first material, world UVs)
+			nf.v = F.v;
+			nf.material = -1; // inherit the wall material
 			op.faces.push_back(nf);
 		}
 		bool ok = false;
-		hewn::Mesh cut = hewn::csg::boolean(r_mesh, op, hewn::csg::SUBTRACT, &ok);
+		hewn::Mesh cut = hewn::csg::boolean(r_mesh, op, hewn::csg::SUBTRACT, &ok, uv_transform());
 		if (ok) {
 			r_mesh = cut;
 		}
@@ -1907,6 +1908,7 @@ bool HewnMesh3D::has_modifiers() const {
 }
 
 hewn::Mesh HewnMesh3D::evaluated_mesh() const {
+	csg_materials.clear();
 	hewn::Mesh m = data;
 	if (csg_model) {
 		_apply_brushes(m);
@@ -1980,6 +1982,78 @@ Node *HewnMesh3D::resolve_path(const NodePath &p_path) const {
 	return root ? root->get_node_or_null(p_path) : nullptr;
 }
 
+static void rebase_merge_uvs(hewn::Mesh &part, const Transform3D &xf, const hewn::Mesh &src, const Transform3D &src_xf, bool flip);
+
+// Plain, untextured blocks share the destination tiling so flush sides can merge.
+static bool has_boolean_mapping(const hewn::Mesh &m, const TypedArray<Material> &slots) {
+	for (const hewn::Face &f : m.faces) {
+		const auto &p = f.uvp;
+		if (f.manual_uv) continue;
+		if (f.material >= 0 && f.material < slots.size() && Ref<Material>(slots[f.material]).is_valid()) return true;
+		if (p.world || p.fill != hewn::UV_FILL_TILE || f.uv_group || p.scale != Vector2(1, 1) ||
+				p.rotation != 0 || p.swap || p.flip_u || p.flip_v) return true;
+	}
+	return false;
+}
+
+// Both operands number their slots and projection groups locally. Keep live slots
+// separate from serialized materials until the modifier is applied.
+void HewnMesh3D::_map_boolean_materials(hewn::Mesh &operand, const HewnMesh3D *other, const hewn::Mesh &base) const {
+	std::unordered_set<int> used;
+	for (const hewn::Face &f : base.faces) {
+		if (f.uv_group > 0) used.insert(f.uv_group);
+		if (f.material >= materials.size() + (int)csg_materials.size()) {
+			csg_materials.resize(f.material - materials.size() + 1);
+		}
+	}
+	std::unordered_map<int, int> remap, groups;
+	int next = 1;
+	for (hewn::Face &f : operand.faces) {
+		if (f.uv_group > 0) {
+			int &id = groups[f.uv_group];
+			if (!id) {
+				while (used.count(next)) ++next;
+				id = next++;
+			}
+			f.uv_group = id;
+		}
+		auto it = remap.find(f.material);
+		if (it == remap.end()) {
+			Ref<Material> mat;
+			const int extra = f.material - other->materials.size();
+			if (f.material >= 0 && extra < 0) mat = other->materials[f.material];
+			else if (extra >= 0 && extra < (int)other->csg_materials.size()) mat = other->csg_materials[extra];
+			int slot = materials.find(mat);
+			if (slot < 0) {
+				auto pos = std::find(csg_materials.begin(), csg_materials.end(), mat);
+				slot = materials.size() + (int)(pos - csg_materials.begin());
+				if (pos == csg_materials.end()) csg_materials.push_back(mat);
+			}
+			it = remap.emplace(f.material, slot).first;
+		}
+		f.material = it->second;
+	}
+}
+
+void HewnMesh3D::_bake_boolean_materials() {
+	if (csg_materials.empty()) return;
+	if (materials.is_empty() && csg_materials.size() == 1 && csg_materials.front().is_null()) {
+		csg_materials.clear();
+		return;
+	}
+	const int base = materials.size();
+	materials = materials.duplicate();
+	std::unordered_map<int, int> remap;
+	for (hewn::Face &f : data.faces) {
+		const int i = f.material - base;
+		if (i < 0 || i >= (int)csg_materials.size()) continue;
+		auto it = remap.find(i);
+		if (it == remap.end()) it = remap.emplace(i, add_material_slot(csg_materials[i])).first;
+		f.material = it->second;
+	}
+	csg_materials.clear();
+}
+
 // One boolean step with another mesh as it is now (its own modifiers included; nesting is limited).
 void HewnMesh3D::apply_boolean(hewn::Mesh &m, HewnMesh3D *o, int op) const {
 	static thread_local int depth = 0;
@@ -1989,11 +2063,23 @@ void HewnMesh3D::apply_boolean(hewn::Mesh &m, HewnMesh3D *o, int op) const {
 	depth++;
 	hewn::Mesh om = o->evaluated_mesh();
 	depth--;
-	hewn::ops::transform(om, get_global_transform().affine_inverse() * o->get_global_transform());
-	boolean_step(m, om, op);
+	const Transform3D rel = get_global_transform().affine_inverse() * o->get_global_transform();
+	if (op == BOOLEAN_UNION && has_boolean_mapping(om, o->materials)) {
+		hewn::Mesh part;
+		hewn::ops::append(part, om, rel, 0);
+		rebase_merge_uvs(part, uv_transform(), om, o->uv_transform(), rel.basis.determinant() < 0);
+		om = std::move(part);
+	} else {
+		hewn::ops::transform(om, rel);
+	}
+	_map_boolean_materials(om, o, m);
+	if (op != BOOLEAN_UNION && o->materials.is_empty() && o->csg_materials.empty()) {
+		for (auto &f : om.faces) f.material = -1; // untextured tool: use the cut surface
+	}
+	boolean_step(m, om, op, uv_transform());
 }
 
-bool HewnMesh3D::boolean_step(hewn::Mesh &m, const hewn::Mesh &om, int op) {
+bool HewnMesh3D::boolean_step(hewn::Mesh &m, const hewn::Mesh &om, int op, const Transform3D &xf) {
 	if (m.faces.empty() || om.faces.empty()) {
 		if (op == BOOLEAN_UNION) {
 			hewn::ops::append(m, om, Transform3D(), 0);
@@ -2019,7 +2105,7 @@ bool HewnMesh3D::boolean_step(hewn::Mesh &m, const hewn::Mesh &om, int op) {
 		return true;
 	}
 	bool ok = false;
-	hewn::Mesh r = hewn::csg::boolean(m, om, (hewn::csg::Op)CLAMP(op, 0, 2), &ok);
+	hewn::Mesh r = hewn::csg::boolean(m, om, (hewn::csg::Op)CLAMP(op, 0, 2), &ok, xf);
 	if (ok) {
 		m = r;
 	}
@@ -2056,7 +2142,6 @@ TypedArray<Node> HewnMesh3D::get_brush_nodes() const {
 }
 
 void HewnMesh3D::_apply_brushes(hewn::Mesh &m) const {
-	csg_materials.clear();
 	static thread_local int depth = 0;
 	if (!is_inside_tree() || depth >= 8) {
 		return;
@@ -2074,40 +2159,12 @@ void HewnMesh3D::_apply_brushes(hewn::Mesh &m) const {
 		// (a model entering the tree is before its brushes: their global transform is not ready yet)
 		const Transform3D b_global = b->is_inside_tree() ? b->get_global_transform() : get_global_transform() * b->get_transform();
 		hewn::ops::transform(bm, inv * b_global);
-		// the brush's materials become our slots (each material once; none: the default one)
-		std::unordered_map<int, int> remap;
-		for (hewn::Face &F : bm.faces) {
-			auto it = remap.find(F.material);
-			if (it == remap.end()) {
-				Ref<Material> mat;
-				if (F.material >= 0 && F.material < b->materials.size()) {
-					mat = b->materials[F.material];
-				}
-				int slot = -1;
-				for (int k = 0; k < materials.size() && mat.is_valid(); k++) {
-					if (Ref<Material>(materials[k]) == mat) {
-						slot = k;
-						break;
-					}
-				}
-				for (size_t k = 0; k < csg_materials.size() && slot < 0; k++) {
-					if (csg_materials[k] == mat) {
-						slot = (int)(materials.size() + k);
-					}
-				}
-				if (slot < 0) {
-					csg_materials.push_back(mat);
-					slot = (int)(materials.size() + csg_materials.size() - 1);
-				}
-				it = remap.emplace(F.material, slot).first;
-			}
-			F.material = it->second;
-		}
+		_map_boolean_materials(bm, b, m);
 		int op = b->brush_operation;
 		if (csg_inverted && op != BOOLEAN_INTERSECT) {
 			op = op == BOOLEAN_UNION ? BOOLEAN_SUBTRACT : BOOLEAN_UNION; // (we build the empty space)
 		}
-		boolean_step(m, bm, op);
+		boolean_step(m, bm, op, uv_transform());
 	}
 	if (csg_inverted) {
 		for (hewn::Face &F : m.faces) {
@@ -2675,8 +2732,10 @@ void HewnMesh3D::apply_modifier(int p_index) {
 	const Ref<HewnModifier> mod = modifiers[p_index];
 	if (mod.is_valid()) {
 		hewn::Mesh m = data;
+		csg_materials.clear();
 		mod->apply(m, this);
 		data = m;
+		_bake_boolean_materials();
 	}
 	TypedArray<HewnModifier> rest = modifiers.duplicate();
 	rest.remove_at(p_index);
@@ -2691,6 +2750,7 @@ void HewnMesh3D::apply_modifiers() {
 		return;
 	}
 	data = evaluated_mesh();
+	_bake_boolean_materials();
 	set_modifiers(TypedArray<HewnModifier>());
 	selection.clear();
 	commit(true);
@@ -3671,7 +3731,7 @@ std::vector<std::vector<int>> HewnMesh3D::unpack_loops(const PackedInt32Array &p
 }
 
 PackedInt32Array HewnMesh3D::cut_parts(const std::vector<std::vector<hewn::ops::CutPlane>> &p_parts, const PackedInt32Array &p_faces) {
-	const std::vector<std::vector<int>> loops = hewn::ops::cut_volumes(data, to_vec(p_faces), p_parts);
+	const std::vector<std::vector<int>> loops = hewn::ops::cut_volumes(data, to_vec(p_faces), p_parts, uv_transform());
 	// unused vertices go: the hole loops follow the new indices
 	std::vector<char> used(data.pos.size(), 0);
 	for (const hewn::Face &f : data.faces) {
@@ -4428,13 +4488,25 @@ PackedInt32Array HewnMesh3D::knife_cut(const PackedVector3Array &p_points, const
 bool HewnMesh3D::boolean_with(HewnMesh3D *p_other, int p_op) {
 	ERR_FAIL_NULL_V(p_other, false);
 	hewn::Mesh other;
-	hewn::ops::append(other, p_other->get_data(), get_global_transform().affine_inverse() * p_other->get_global_transform(), 0);
+	const Transform3D rel = get_global_transform().affine_inverse() * p_other->get_global_transform();
+	hewn::ops::append(other, p_other->get_data(), rel, 0);
+	if (p_op == BOOLEAN_UNION && has_boolean_mapping(other, p_other->materials)) {
+		rebase_merge_uvs(other, uv_transform(), p_other->get_data(), p_other->uv_transform(), rel.basis.determinant() < 0);
+	}
+	auto previous = std::move(csg_materials);
+	csg_materials.clear();
+	_map_boolean_materials(other, p_other, data);
+	if (p_op != BOOLEAN_UNION && p_other->materials.is_empty()) {
+		for (auto &f : other.faces) f.material = -1;
+	}
 	bool ok = false;
-	hewn::Mesh r = hewn::csg::boolean(data, other, (hewn::csg::Op)CLAMP(p_op, 0, 2), &ok);
+	hewn::Mesh r = hewn::csg::boolean(data, other, (hewn::csg::Op)CLAMP(p_op, 0, 2), &ok, uv_transform());
 	if (!ok) {
+		csg_materials = std::move(previous);
 		return false;
 	}
-	data = r;
+	data = std::move(r);
+	_bake_boolean_materials();
 	selection.clear();
 	commit();
 	return true;
