@@ -21,7 +21,7 @@ void HewnEditorPlugin::_tp_grid_clear() {
 
 void HewnEditorPlugin::_tp_grid_update(Camera3D *p_cam) {
 	MeshInstance3D *mi = tp_mesh();
-	if (!mi || !mi->is_visible_in_tree() || !dock->tp_grid || !dock->tp_grid->is_pressed() ||
+	if (!mi || !mi->is_visible_in_tree() || !dock->tp_grid || (!tp_new_pending && !dock->tp_grid->is_pressed()) ||
 			tp_surf.empty() || mi->get_mesh().is_null() || mi->get_world_3d().is_null()) {
 		_tp_grid_clear();
 		return;
@@ -38,6 +38,7 @@ uniform vec2 scale_px;
 uniform vec2 offset_px;
 uniform float grid_width;
 uniform float grid_opacity;
+uniform bool choosing;
 uniform bool highlight;
 uniform vec2 cell;
 uniform vec2 pointer_uv;
@@ -67,6 +68,10 @@ void fragment() {
 	float gray = grid_opacity * max(grid.x, grid.y) * (1.0 - border);
 	ALPHA = gray + border;
 	ALBEDO = vec3((0.32 * gray + border) / max(gray + border, 0.00001));
+	if (choosing) {
+		ALBEDO = vec3(0.16, 0.56, 1.0);
+		ALPHA = highlight ? 0.42 : 0.0;
+	}
 }
 )");
 		tp_grid_instance = rs->instance_create2(mi->get_mesh()->get_rid(), mi->get_world_3d()->get_scenario());
@@ -95,7 +100,10 @@ void fragment() {
 	int hit = -1;
 	Vector2 cell;
 	const Vector2 view_size = p_cam->get_viewport()->get_visible_rect().size;
-	if (tp_tool == 5 && Rect2(Vector2(), view_size).has_point(mouse_pos)) {
+	const bool inside = Rect2(Vector2(), view_size).has_point(mouse_pos);
+	if (tp_new_pending && inside) {
+		hit = _tp_surface_at(p_cam, mouse_pos);
+	} else if (tp_tool == 5 && inside) {
 		if (!_tp_pixel(p_cam, mouse_pos, hit, cell)) {
 			hit = -1;
 		}
@@ -105,8 +113,10 @@ void fragment() {
 	for (int i = 0; i < (int)tp_grid_materials.size(); i++) {
 		tp_grid_materials[i]->set_shader_parameter("grid_width", width);
 		tp_grid_materials[i]->set_shader_parameter("grid_opacity", opacity);
-		tp_grid_materials[i]->set_shader_parameter("highlight", i == hit);
-		if (i == hit) {
+		tp_grid_materials[i]->set_shader_parameter("choosing", tp_new_pending);
+		const bool selected = tp_new_pending && hit >= 0 && mi->get_active_material(i) == mi->get_active_material(hit);
+		tp_grid_materials[i]->set_shader_parameter("highlight", tp_new_pending ? selected : i == hit);
+		if (!tp_new_pending && i == hit) {
 			tp_grid_materials[i]->set_shader_parameter("cell", cell);
 			tp_grid_materials[i]->set_shader_parameter("pointer_uv", mouse_pos / view_size);
 		}

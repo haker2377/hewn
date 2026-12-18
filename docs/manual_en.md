@@ -1337,7 +1337,8 @@ The Material tab: the texture moves across the faces (water, a conveyor).
 ![](images/texture_paint.png)
 
 The menu at the start of the toolbar, Tab leaves. Paints on the albedo (UV1) or on the Detail layer (UV1 or UV2). Set the
-width and height, then click New to create a PNG next to the scene. The first stroke also creates a missing texture.
+width and height, then click New. If the mesh has several materials, click one on the model. Esc or RMB cancels.
+The PNG goes next to the scene. The first stroke also creates a missing texture for the material under the cursor.
 
 LMB - paint, Ctrl+wheel - radius, Shift+wheel - strength, Ctrl+click - eyedropper, X - swap colors.
 

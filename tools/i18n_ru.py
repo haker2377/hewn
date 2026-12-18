@@ -2895,6 +2895,7 @@ RU = {
     'Reset Skin Scale': 'Сбросить масштаб скина',
     'Add Bone Space Adjuster': 'Добавить подстройку суставов',
     'A skin scale adjuster already exists': 'Подстройка суставов уже включена',
+    'Click a material to create a texture (Esc or RMB to cancel)': 'Щёлкните по материалу для создания текстуры (Esc или ПКМ — отмена)',
     'New or paint to create a texture': 'Нажмите «Новая» или сделайте мазок',
     'Create a new PNG for the active layer': 'Создать новый PNG для активного слоя',
     'Pixel Grid': 'Сетка пикселей',

@@ -596,6 +596,65 @@ func _test_palette_delete() -> void:
 	check(grid.get_child_count() == 0, "deleting the last palette leaves an empty one")
 
 
+func _test_paint_materials(scene: Node) -> void:
+	var base := EditorInterface.get_base_control()
+	var m := HewnMesh3D.new()
+	m.name = "PaintSlots%d" % Time.get_ticks_usec()
+	var prefix := m.name.to_snake_case() + "_"
+	scene.add_child(m)
+	m.owner = scene
+	m.shape = 1
+	var a := StandardMaterial3D.new()
+	var b := StandardMaterial3D.new()
+	m.apply_material(a, PackedInt32Array(range(m.get_face_count())))
+	await select_node(m)
+	await frames(3)
+	var face := visible_face(m)
+	m.apply_material(b, PackedInt32Array([face]))
+	await frames(3)
+	var pos := sp(m, m.get_face_center(face))
+	base.find_child("InteractionMode", true, false).get_popup().id_pressed.emit(5)
+	await frames(3)
+	var create: Button = base.find_child("TPNew", true, false)
+	base.find_child("TPWidth", true, false).set_value(32)
+	base.find_child("TPHeight", true, false).set_value(24)
+	create.pressed.emit()
+	await move(pos)
+	check(a.albedo_texture == null and b.albedo_texture == null, "New waits for a material on a two-material mesh")
+	await key(KEY_ESCAPE)
+	await click(pos)
+	await frames(8)
+	check(a.albedo_texture == null and b.albedo_texture != null, "first stroke creates a texture only on the hit material")
+	var previous := b.albedo_texture
+	var path := previous.resource_path if previous else ""
+	check(await _tp_file(path, true) > 0, "Esc cancelled New and the next click painted")
+	create.pressed.emit()
+	await button(pos, MOUSE_BUTTON_RIGHT, true)
+	await button(pos, MOUSE_BUTTON_RIGHT, false)
+	await click(pos)
+	check(b.albedo_texture == previous and a.albedo_texture == null, "RMB cancels picking a new texture target")
+	create.pressed.emit()
+	await click(pos)
+	await frames(3)
+	check(b.albedo_texture != null and b.albedo_texture != previous and a.albedo_texture == null, "New replaces just the clicked material's picture")
+	if b.albedo_texture:
+		check(await _tp_file(b.albedo_texture.resource_path, true) == 0, "choosing a material leaves the new picture unpainted")
+	await undo(m)
+	check(b.albedo_texture == previous and a.albedo_texture == null, "undo restores only the targeted picture")
+	await key(KEY_TAB)
+	base.find_child("TPWidth", true, false).set_value(1024)
+	base.find_child("TPHeight", true, false).set_value(1024)
+	EditorInterface.get_selection().clear()
+	scene.remove_child(m)
+	m.queue_free()
+	await frames(2)
+	for f in DirAccess.get_files_at("res://tests"):
+		if f.begins_with(prefix):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path("res://tests/" + f))
+	EditorInterface.get_resource_filesystem().scan()
+	await frames(5)
+
+
 func _r88(scene: Node) -> void:
 	var m := HewnMesh3D.new()
 	m.name = "R88Paint%d" % Time.get_ticks_usec()
@@ -8186,6 +8245,7 @@ func _run() -> void:
 	if toaster:
 		toaster.hide()
 	await _r88(scene)
+	await _test_paint_materials(scene)
 	await _r89(scene)
 	await select_node(r49_m)
 	# Shift+Alt on a selected loop: it goes again

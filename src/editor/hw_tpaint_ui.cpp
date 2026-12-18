@@ -46,6 +46,30 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 	Ref<InputEventKey> k = p_event;
 	Ref<InputEventMouseButton> mb = p_event;
 	Ref<InputEventMouseMotion> mm = p_event;
+	if (tp_new_pending) {
+		if ((k.is_valid() && k->is_pressed() && key_code(k) == KEY_ESCAPE) ||
+				(mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MOUSE_BUTTON_RIGHT)) {
+			tp_new_pending = false;
+			update_overlays();
+			return AFTER_GUI_INPUT_STOP;
+		}
+		if (mm.is_valid()) {
+			mouse_pos = mm->get_position();
+			update_overlays();
+			return AFTER_GUI_INPUT_PASS;
+		}
+		if (mb.is_valid() && mb->get_button_index() == MOUSE_BUTTON_LEFT) {
+			if (mb->is_pressed()) {
+				mouse_pos = mb->get_position();
+				const int surface = _tp_surface_at(p_cam, mouse_pos);
+				if (surface >= 0) {
+					_tp_new(surface);
+				}
+				update_overlays();
+			}
+			return AFTER_GUI_INPUT_STOP;
+		}
+	}
 	auto sync_fields = [&]() {
 		if (dock && dock->tp_radius_field) {
 			dock->tp_radius_field->set_value_no_signal(tp_radius);
@@ -191,7 +215,12 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			update_overlays();
 			return AFTER_GUI_INPUT_STOP;
 		}
-		if (!_tp_prepare(tp_tool != 4 && !ctrl)) {
+		const bool paint = tp_tool != 4 && !ctrl;
+		const int surface = _tp_surface_at(p_cam, mouse_pos);
+		if (surface < 0 && (tp_tool >= 3 || !paint)) {
+			return AFTER_GUI_INPUT_STOP;
+		}
+		if (!_tp_prepare(paint && surface >= 0, false, surface)) {
 			EditorToaster *t = EditorInterface::get_singleton()->get_editor_toaster();
 			if (t) {
 				t->push_toast(T("Texture Paint: nothing to paint on this mesh (no UVs, or a shader material)"), EditorToaster::SEVERITY_WARNING);
@@ -262,6 +291,10 @@ void HewnEditorPlugin::_draw_tpaint(Control *p_overlay, Camera3D *p_cam) {
 	}
 	const float es = EditorInterface::get_singleton()->get_editor_scale();
 	_tp_grid_update(p_cam);
+	if (tp_new_pending) {
+		draw_header(p_overlay, p_overlay->get_theme_default_font(), tp_status());
+		return;
+	}
 	_tp_load_stamp();
 	// the stencil: its picture where it lies, see-through
 	if (tp_tool != 5 && dock->tp_stencil_btn && dock->tp_stencil_btn->is_pressed() && tp_stencil_w > 0) {
@@ -310,7 +343,23 @@ void HewnEditorPlugin::_draw_tpaint(Control *p_overlay, Camera3D *p_cam) {
 
 // ------------------------------------------------------------------ the menu
 
+void HewnEditorPlugin::_tp_new(int p_surface) {
+	if (p_surface < 0 || p_surface >= (int)tp_surf.size()) {
+		return;
+	}
+	const int previous = tp_surf[p_surface].target;
+	if (previous >= 0 && !_tp_save(previous)) {
+		return;
+	}
+	if (_tp_prepare(true, true, p_surface)) {
+		tp_new_pending = false;
+	} else if (EditorToaster *t = EditorInterface::get_singleton()->get_editor_toaster()) {
+		t->push_toast(T("Texture Paint: nothing to paint on this mesh (no UVs, or a shader material)"), EditorToaster::SEVERITY_WARNING);
+	}
+}
+
 void HewnEditorPlugin::tp_menu(int p_id) {
+	tp_new_pending = false;
 	switch (p_id) {
 		case 0:
 			tp_save_all();
@@ -362,15 +411,23 @@ void HewnEditorPlugin::tp_menu(int p_id) {
 				}
 			}
 			break;
-		case 5:
+		case 5: {
 			_tp_stroke_end();
-			tp_save_all();
-			if (!_tp_prepare(true, true)) {
-				if (EditorToaster *t = EditorInterface::get_singleton()->get_editor_toaster()) {
-					t->push_toast(T("Texture Paint: nothing to paint on this mesh (no UVs, or a shader material)"), EditorToaster::SEVERITY_WARNING);
+			MeshInstance3D *mi = tp_mesh();
+			if (!mi || mi->get_mesh()->get_surface_count() == 0) {
+				break;
+			}
+			const Ref<Material> first = mi->get_active_material(0);
+			for (int i = 1; i < mi->get_mesh()->get_surface_count(); i++) {
+				if (mi->get_active_material(i) != first) {
+					tp_new_pending = true;
+					break;
 				}
 			}
-			break;
+			if (!tp_new_pending) {
+				_tp_new(0);
+			}
+		} break;
 		case 4:
 			tp_stencil_placed = false;
 			break;

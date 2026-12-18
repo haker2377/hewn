@@ -11,6 +11,8 @@
 #include "../hw_hotspot.h"
 #include <godot_cpp/classes/v_box_container.hpp>
 #include <godot_cpp/classes/editor_interface.hpp>
+#include <godot_cpp/classes/editor_settings.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/style_box.hpp>
 #include <godot_cpp/classes/panel_container.hpp>
 #include <godot_cpp/classes/label.hpp>
@@ -970,6 +972,11 @@ void HewnUVCanvas::_pack(bool p_pack) {
 // ------------------------------------------------------------------ header
 
 void HewnUVCanvas::build_header(Control *p_parent) {
+	Ref<EditorSettings> settings = EditorInterface::get_singleton()->get_editor_settings();
+	if (settings.is_valid() && OS::get_singleton()->get_environment("HW_SELFTEST").is_empty() &&
+			(bool)settings->get_project_metadata("hewn", "uv_nearest", false)) {
+		set_texture_filter(TEXTURE_FILTER_NEAREST);
+	}
 	HBoxContainer *h = memnew(HBoxContainer);
 	h->set_name("HewnUVHeader");
 	p_parent->add_child(h);
@@ -1186,7 +1193,12 @@ void HewnUVCanvas::on_menu(int p_id) {
 	} else if (p_id == 1301) {
 		tile_texture = !tile_texture;
 	} else if (p_id == 1302) {
-		set_texture_filter(get_texture_filter() == TEXTURE_FILTER_NEAREST ? TEXTURE_FILTER_PARENT_NODE : TEXTURE_FILTER_NEAREST);
+		const bool nearest = get_texture_filter() != TEXTURE_FILTER_NEAREST;
+		set_texture_filter(nearest ? TEXTURE_FILTER_NEAREST : TEXTURE_FILTER_PARENT_NODE);
+		Ref<EditorSettings> settings = EditorInterface::get_singleton()->get_editor_settings();
+		if (settings.is_valid() && OS::get_singleton()->get_environment("HW_SELFTEST").is_empty()) {
+			settings->set_project_metadata("hewn", "uv_nearest", nearest);
+		}
 	} else if (p_id == 1501 || p_id == 1502) {
 		stretch_view = stretch_view == p_id - 1500 ? 0 : p_id - 1500;
 		if (stretch_slider) {

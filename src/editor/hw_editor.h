@@ -3133,7 +3133,11 @@ public:
 	bool enter_tpaint();
 	void exit_tpaint(bool p_reselect = true);
 	void tp_settings_changed();
-	bool _tp_prepare(bool p_setup, bool p_new = false);
+	bool tp_new_pending = false;
+	int tp_first_target = -1; // keep the first stroke on the picture it just created
+	int _tp_surface_at(Camera3D *p_cam, const Vector2 &p_pos) const;
+	bool _tp_prepare(bool p_setup, bool p_new = false, int p_surface = -1);
+	void _tp_new(int p_surface);
 	RID tp_grid_instance;
 	std::vector<Ref<ShaderMaterial>> tp_grid_materials;
 	void _tp_grid_clear();
