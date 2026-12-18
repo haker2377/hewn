@@ -1577,7 +1577,8 @@ private:
 	void checker_deselect();
 	void _delete_selected(hewn::Mesh &m, int p_kind);
 	void _apply_checker();
-	hewn::Selection normal_sel_before; // Same Normal: what was selected (its angle can be changed afterwards)
+	int normal_reference = -1; // keep the last selected face while adjusting the angle
+	void _apply_mesh_selection(const String &p_op);
 	void select_by_normal();
 	void knife_project(); // the active mesh cut along the outlines of the other edited meshes, seen from the view
 	void align_world_uv(bool p_to_face); // the selected faces' world UVs: on their own plane, or along the nearest axis

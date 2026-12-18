@@ -2,6 +2,8 @@
 
 #include "hw_plugin_impl.h"
 
+#include <random>
+
 // ------------------------------------------------------------------ picking
 
 bool HewnEditorPlugin::_ray(Camera3D *p_cam, const Vector2 &p_pos, Vector3 &r_from, Vector3 &r_dir) const {
@@ -668,8 +670,72 @@ void HewnEditorPlugin::_apply_checker() {
 	selection_changed();
 }
 
-// Same Normal: the faces turned within the angle of a selected face's normal; Connected only: just those
-// reached from the selected faces over such faces.
+void HewnEditorPlugin::_apply_mesh_selection(const String &p_op) {
+	const bool random = p_op == "select_random";
+	const float fraction = random ? (float)op_param(p_op, "percent") / 100.0f : 0;
+	std::mt19937 generator(random ? (int)op_param(p_op, "seed") : 0);
+	const float limit = random ? 0 : std::cos((float)op_param(p_op, "angle") * (float)Math::PI / 180.0f);
+	auto sample = [&](auto &items) {
+		// The same seed gives nested selections when the percentage changes.
+		std::shuffle(items.begin(), items.end(), generator);
+		items.resize((size_t)std::round(items.size() * (double)CLAMP(fraction, 0.0f, 1.0f)));
+	};
+	for (HewnMesh3D *node : edited_meshes()) {
+		const hewn::Mesh &m = node->get_data();
+		hewn::Selection &s = node->selection;
+		s.clear();
+		if (random && mode == MODE_FACE) {
+			for (int f = 0; f < (int)m.faces.size(); ++f) {
+				if (!m.faces[f].hidden) s.faces.push_back(f);
+			}
+			sample(s.faces);
+		} else if (random && mode == MODE_VERTEX) {
+			const auto visible = visible_verts(m);
+			for (int v = 0; v < (int)visible.size(); ++v) {
+				if (visible[v]) s.verts.push_back(v);
+			}
+			sample(s.verts);
+		} else {
+			hewn::Topology t;
+			t.build(m);
+			if (random) {
+				for (const auto &edge : hewn::sel::all_edges(m, t)) {
+					if (edge_visible(m, t, edge)) s.edges.push_back(edge);
+				}
+				sample(s.edges);
+			} else {
+				std::vector<Vector3> normals;
+				normals.reserve(m.faces.size());
+				for (const auto &face : m.faces) normals.push_back(hewn::face_normal(m, face));
+				std::vector<char> selected(m.faces.size());
+				for (size_t i = 0; i < t.edges.size(); ++i) {
+					const auto &faces = t.edge_faces[i];
+					if (faces.size() != 2) continue;
+					const int a = faces[0], b = faces[1];
+					if (m.faces[a].hidden || m.faces[b].hidden || normals[a].is_zero_approx() || normals[b].is_zero_approx()) continue;
+					if (normals[a].dot(normals[b]) >= limit - 1e-6f) continue;
+					s.edges.push_back(t.edges[i]);
+					selected[a] = selected[b] = 1;
+				}
+				if (mode == MODE_FACE) {
+					for (int f = 0; f < (int)selected.size(); ++f) {
+						if (selected[f]) s.faces.push_back(f);
+					}
+				}
+			}
+			if (mode != MODE_FACE) s.verts = hewn::sel::verts_of_edges(s.edges);
+			if (mode == MODE_VERTEX) s.edges.clear();
+		}
+		if (mode == MODE_FACE) {
+			s.verts = hewn::sel::verts_of_faces(m, s.faces);
+			s.edges = hewn::sel::edges_of_faces(m, s.faces);
+		}
+		if (node != get_edited()) node->update_gizmos();
+	}
+	selection_changed();
+}
+
+// Keep the original reference even when the angle or connectivity changes.
 void HewnEditorPlugin::select_by_normal() {
 	HewnMesh3D *n = get_edited();
 	if (!n || mode == MODE_OBJECT) {
@@ -678,7 +744,8 @@ void HewnEditorPlugin::select_by_normal() {
 	if (mode != MODE_FACE) {
 		set_mode(MODE_FACE);
 	}
-	normal_sel_before = n->selection;
+	if (n->selection.faces.empty()) return;
+	normal_reference = n->selection.faces.back();
 	_apply_by_normal();
 	last_op = "by_normal";
 	last_op_node = n->get_instance_id();
@@ -693,9 +760,9 @@ void HewnEditorPlugin::_apply_by_normal() {
 	}
 	const hewn::Mesh &m = n->get_data();
 	hewn::Selection &s = n->selection;
-	s = normal_sel_before;
-	const std::vector<int> seeds = s.faces;
-	std::vector<int> like = hewn::sel::faces_by_normal(m, seeds, (float)op_param("by_normal", "angle"));
+	if (normal_reference < 0 || normal_reference >= (int)m.faces.size() || m.faces[normal_reference].hidden) return;
+	std::vector<int> like = hewn::sel::faces_by_normal(m, { normal_reference }, (float)op_param("by_normal", "angle"));
+	like.erase(std::remove_if(like.begin(), like.end(), [&](int f) { return m.faces[f].hidden; }), like.end());
 	if ((bool)op_param("by_normal", "connected")) {
 		std::vector<char> ok(m.faces.size(), 0), got(m.faces.size(), 0);
 		for (int f : like) {
@@ -703,13 +770,8 @@ void HewnEditorPlugin::_apply_by_normal() {
 		}
 		hewn::Topology t;
 		t.build(m);
-		std::vector<int> q;
-		for (int f : seeds) {
-			if (f >= 0 && f < (int)m.faces.size() && !got[f]) {
-				got[f] = 1;
-				q.push_back(f);
-			}
-		}
+		std::vector<int> q{ normal_reference };
+		got[normal_reference] = 1;
 		for (size_t qi = 0; qi < q.size(); qi++) {
 			const hewn::Face &F = m.faces[q[qi]];
 			for (int k = 0; k < F.size(); k++) {
@@ -727,7 +789,10 @@ void HewnEditorPlugin::_apply_by_normal() {
 		}
 		like = q;
 	}
-	s.faces = like;
+	auto reference = std::find(like.begin(), like.end(), normal_reference);
+	if (reference != like.end()) std::rotate(reference, reference + 1, like.end());
+	s.faces = std::move(like);
+	active_face = normal_reference;
 	s.verts = hewn::sel::verts_of_faces(m, s.faces);
 	s.edges = hewn::sel::edges_of_faces(m, s.faces);
 	selection_changed();

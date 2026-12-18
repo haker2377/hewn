@@ -655,6 +655,66 @@ func _test_paint_materials(scene: Node) -> void:
 	await frames(5)
 
 
+func _test_mesh_selection(scene: Node) -> void:
+	var m := HewnMesh3D.new()
+	scene.add_child(m)
+	m.owner = scene
+	m.shape = 1
+	await select_node(m)
+	await key(KEY_TAB)
+	await key(KEY_3)
+	var st := m.get_state()
+	st.sel_faces = PackedInt32Array([4, 1])
+	m.set_state(st)
+	press("Same Normal")
+	await frames(2)
+	check(sel(m, "sel_faces") == [1], "Same Normal uses only the last selected face")
+	var panel := surf.find_child("HewnLastOperation", true, false)
+	var connected := panel.find_children("*", "CheckBox", true, false) if panel else []
+	if connected.size() == 1:
+		connected[0].button_pressed = true
+		await frames(2)
+		check(sel(m, "sel_faces") == [1], "Connected only starts at the same reference")
+		connected[0].button_pressed = false
+	for k in [KEY_3, KEY_2, KEY_1]:
+		await key(k)
+		var field: String = {KEY_3:"sel_faces", KEY_2:"sel_edges", KEY_1:"sel_verts"}[k]
+		var full: int = {KEY_3:6, KEY_2:24, KEY_1:8}[k]
+		press("Sharp Edges")
+		await frames(2)
+		check(sel(m, field).size() == full, "Sharp Edges on a box in %s" % field)
+		var angle := last_op_field("Angle (deg)")
+		check(angle != null, "Sharp Edges angle in Last Operation")
+		if angle:
+			angle.value_changed.emit(100.0)
+			await frames(2)
+			check(sel(m, field).is_empty(), "Sharp Edges excludes right angles above 90 degrees")
+			angle.value_changed.emit(30.0)
+		press("Select Random")
+		await frames(2)
+		var pct := last_op_field("Percent")
+		var seed := last_op_field("Random seed")
+		check(pct != null and seed != null and sel(m, field).size() * 2 == full, "Random selection in %s" % field)
+		if pct and seed:
+			seed.value_changed.emit(42)
+			var subset := sel(m, field)
+			pct.value_changed.emit(100.0)
+			check(sel(m, field).size() == full, "Random 100 percent selects all")
+			pct.value_changed.emit(0.0)
+			check(sel(m, field).is_empty(), "Random zero percent selects none")
+			pct.value_changed.emit(50.0)
+			check(sel(m, field) == subset, "Changing the percentage keeps the seed")
+	await key(KEY_3)
+	for name in ["width_segments", "height_segments", "depth_segments"]:
+		m.set_shape_param(name, 3)
+	press("Sharp Edges")
+	await frames(2)
+	check(m.get_face_count() == 54 and sel(m, "sel_faces").size() == 48, "Sharp Edges skips coplanar center faces")
+	await key(KEY_TAB)
+	m.queue_free()
+	await frames(3)
+
+
 func _test_extrude_tool(scene: Node) -> void:
 	var m := HewnMesh3D.new()
 	scene.add_child(m)
@@ -8317,6 +8377,7 @@ func _run() -> void:
 	await _r85(scene)
 	await _r86(scene)
 	await _r87(scene)
+	await _test_mesh_selection(scene)
 	await _test_extrude_tool(scene)
 	# Texture creation notifications can intercept later simulated clicks in a small viewport.
 	var toaster := EditorInterface.get_editor_toaster()

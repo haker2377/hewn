@@ -800,7 +800,8 @@ void HewnDock::_build_toolbar() {
 		const std::vector<Sub> subs = {
 			{ "Select", { { "All  A", "select_all" }, { "None  Alt+A", "select_none" }, { "Invert  Ctrl+I", "invert" }, { "", "" }, { "Grow  Ctrl+=", "grow" },
 								{ "Shrink  Ctrl+-", "shrink" }, { "Linked  Ctrl+L", "linked" }, { "", "" }, { "Loop", "loop" }, { "Ring", "ring" },
-								{ "Border", "select_border" }, { "Checker Deselect", "checker_deselect" }, { "", "" }, { "Same Material", "by_material" }, { "Same Normal", "by_normal" }, { "Invalid UVs", "select_invalid_uvs" }, { "Inner Faces", "select_inner" } } },
+								{ "Border", "select_border" }, { "Sharp Edges", "select_sharp" }, { "Select Random", "select_random" },
+								{ "Checker Deselect", "checker_deselect" }, { "", "" }, { "Same Material", "by_material" }, { "Same Normal", "by_normal" }, { "Invalid UVs", "select_invalid_uvs" }, { "Inner Faces", "select_inner" } } },
 		};
 		for (const Sub &sub : subs) {
 			PopupMenu *sm = memnew(PopupMenu);
@@ -1965,6 +1966,8 @@ void HewnDock::_build_edit_tab() {
 	OP_BUTTON(f, "Loop", "loop", "Edge loop / face loop (Alt+click or double-click)");
 	OP_BUTTON(f, "Ring", "ring", "Edge ring / face ring (Ctrl+Alt+click)");
 	OP_BUTTON(f, "Border", "select_border", "Open boundary edges");
+	OP_BUTTON(f, "Sharp Edges", "select_sharp", "Select by the angle between adjacent faces");
+	OP_BUTTON(f, "Select Random", "select_random", "Select a random percentage of visible elements");
 	OP_BUTTON(f, "Checker Deselect", "checker_deselect", "Every other selected element deselected");
 	OP_BUTTON(f, "Same Material", "by_material", "");
 	OP_BUTTON(f, "Invalid UVs", "select_invalid_uvs", "Faces whose UVs have no area (the texture is smeared into a line)");
@@ -1975,7 +1978,7 @@ void HewnDock::_build_edit_tab() {
 		ob->connect("pressed", callable_mp(plugin, &HewnEditorPlugin::select_overlapping));
 		f->add_child(ob);
 	}
-	OP_BUTTON(f, "Same Normal", "by_normal", "Faces turned like the selected ones (the angle: in the Last Operation panel)");
+	OP_BUTTON(f, "Same Normal", "by_normal", "Faces facing the same way as the last selected face");
 
 
 	v->add_child(memnew(HSeparator));

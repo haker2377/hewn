@@ -336,6 +336,22 @@ void HewnEditorPlugin::run_op(const String &p_op) {
 		_physics_stop(p_op == "phys_apply");
 		return;
 	}
+	if (p_op == "select_random" || p_op == "select_sharp") {
+		HewnMesh3D *mesh = get_edited();
+		if (!mesh || mode == MODE_OBJECT) return;
+		if (p_op == "select_random") {
+			Ref<RandomNumberGenerator> rng;
+			rng.instantiate();
+			rng->randomize();
+			set_op_param(p_op, "seed", rng->randi_range(0, 1000000));
+		}
+		_apply_mesh_selection(p_op);
+		last_op = p_op;
+		last_op_node = mesh->get_instance_id();
+		last_op_mode = mode;
+		_show_redo();
+		return;
+	}
 	if (p_op == "checker_deselect") {
 		checker_deselect();
 		return;

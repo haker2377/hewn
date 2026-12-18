@@ -234,6 +234,9 @@ What is selected in edit mode. Shift+1 / 2 / 3 or Shift+click on a mode button t
 
 Shift+click adds to the selection or takes away from it.
 
+- **Select Random** - adjust the percentage and seed in the Last Operation panel.
+- **Sharp Edges** - selects edges where the angle between face normals exceeds 30° by default. In face mode, selects both adjacent faces.
+
 ### Loop
 **Keys:** Alt+click, double click
 
@@ -298,7 +301,7 @@ Selects the faces with the same material.
 
 ### Same Normal
 
-Selects the faces facing the same way.
+Selects faces whose normals match the last selected face.
 
 ![](images/select_same_normal.png)
 

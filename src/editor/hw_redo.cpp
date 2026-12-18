@@ -268,6 +268,14 @@ const std::vector<Field> &fields_for(const String &p_op) {
 	if (p_op == "select_linked") {
 		return linked;
 	}
+	if (p_op == "select_sharp") {
+		return smooth;
+	}
+	if (p_op == "select_random") {
+		static const std::vector<Field> random_selection = { { "percent", "Percent", F_FLOAT, 50, 0, 100, 1 },
+			{ "seed", "Random seed", F_INT, 0, 0, 1000000, 1 } };
+		return random_selection;
+	}
 	if (p_op == "by_normal") {
 		static const std::vector<Field> by_normal = { { "angle", "Max angle (deg)", F_FLOAT, 1, 0, 180, 0.5 }, { "connected", "Connected only", F_BOOL, 0, 0, 1, 1 } };
 		return by_normal;
@@ -381,6 +389,9 @@ String title_for(const String &p_op) {
 	}
 	if (p_op == "by_normal") {
 		return "Same Normal";
+	}
+	if (p_op == "select_sharp") {
+		return "Sharp Edges";
 	}
 	return p_op.capitalize();
 }
@@ -784,6 +795,10 @@ void HewnEditorPlugin::_redo_last() {
 		_apply_checker();
 		return;
 	}
+	if (last_op == "select_random" || last_op == "select_sharp") {
+		_apply_mesh_selection(last_op);
+		return;
+	}
 	if (last_op == "by_normal") {
 		_apply_by_normal();
 		return;
@@ -855,7 +870,11 @@ void HewnEditorPlugin::_check_redo_valid() {
 		_hide_redo();
 		return;
 	}
-	if (last_op == "select_linked" || last_op == "checker_deselect" || last_op == "by_normal") {
+	if (last_op == "select_sharp" || last_op == "select_random" || last_op == "by_normal") {
+		if (mode != last_op_mode) _hide_redo();
+		return;
+	}
+	if (last_op == "select_linked" || last_op == "checker_deselect") {
 		return; // selection only: stays until another operation
 	}
 	EditorUndoRedoManager *ur = get_undo_redo();
