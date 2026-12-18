@@ -522,6 +522,10 @@ void HewnEditorPlugin::_edit(Object *p_object) {
 	if (modal != MODAL_NONE && modal != MODAL_POLY) {
 		cancel_tool();
 	}
+	if (drag == DRAG_EXTRUDE) {
+		_finish_extrude_drag(false);
+	}
+	extrude_tool = false;
 	detached = false; // another node got selected: the selection is already where it should be
 	_clear_multi();
 	_check_brush_click(n);
@@ -692,6 +696,12 @@ void HewnEditorPlugin::_validate_edited() {
 }
 
 void HewnEditorPlugin::set_mode(int p_mode) {
+	if (drag == DRAG_EXTRUDE) {
+		_finish_extrude_drag(false);
+	}
+	if (p_mode == MODE_OBJECT) {
+		extrude_tool = false;
+	}
 	const Mode old = mode;
 	Mode nm = (Mode)CLAMP(p_mode, 0, 3);
 	HewnMesh3D *n = get_edited();
@@ -1096,10 +1106,21 @@ void HewnEditorPlugin::_layout_toolbar() {
 			dock->tool_buttons[i]->set_disabled(!mesh_ok);
 		}
 		if (dock->cutter_bar) {
-			const bool cut = at == TOOLCOL_CUTTER && !vpaint && !dock->toolbar_folded && show_header;
-			if (dock->cutter_bar->is_visible() != cut) {
-				dock->cutter_bar->set_visible(cut);
+			const bool ex = at == TOOLCOL_EXTRUDE;
+			dock->cut_controls->set_visible(!ex);
+			dock->extrude_controls->set_visible(ex);
+			if (ex) {
+				const bool faces = mode == MODE_FACE;
+				OptionButton *kind = dock->extrude_kind;
+				kind->set_item_disabled(EX_NORMALS, !faces);
+				kind->set_item_disabled(EX_INDIVIDUAL, !faces);
+				if (!faces && (kind->get_selected() == EX_NORMALS || kind->get_selected() == EX_INDIVIDUAL)) {
+					kind->select(EX_NORMAL);
+				}
+				dock->extrude_even->set_visible(kind->get_selected() == EX_NORMALS);
+				dock->extrude_flip->set_visible(mode != MODE_VERTEX);
 			}
+			dock->cutter_bar->set_visible((ex || at == TOOLCOL_CUTTER) && !vpaint && !dock->toolbar_folded && show_header);
 		}
 	}
 	if (dock->mesh_menu) {

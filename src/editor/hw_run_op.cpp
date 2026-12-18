@@ -1284,6 +1284,9 @@ void HewnEditorPlugin::run_op(const String &p_op) {
 				mode = element_mode = MODE_EDGE;
 			}
 		}
+	} else if (p_op == "extrude_tool") {
+		_prepare_extrusion(n, P("kind"), P("even"), P("flip"));
+		_move_extrusion(n, P("direction"), P("distance"));
 	} else if (p_op == "extrude_normals") {
 		s.faces = hewn::ops::extrude_along_normals(m, s.faces, (float)P("distance"));
 	} else if (p_op == "extrude_move" || p_op == "duplicate_move" || p_op == "translate" || p_op == "rotate" || p_op == "scale") {

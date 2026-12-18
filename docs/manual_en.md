@@ -694,6 +694,9 @@ Mesh -> Face menu.
 
 Extrudes the faces together. Alt+E - a menu of the other kinds.
 
+- Choose **Extrusion** on the left and drag the selection or the arrow.
+- Choose a mode at the top and adjust the distance at the bottom left.
+
 ![](images/extrude_faces.png)
 
 ### Extrude Along Normals

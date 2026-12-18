@@ -1313,6 +1313,28 @@ void HewnDock::_build_toolbar() {
 		crow->add_theme_constant_override("separation", 6);
 		cr->add_child(crow);
 		crow->add_child(cblock);
+		cut_controls = cblock;
+		HBoxContainer *ex = block();
+		extrude_controls = Object::cast_to<Control>(ex->get_parent());
+		toolbar->remove_child(extrude_controls);
+		crow->add_child(extrude_controls);
+		extrude_controls->hide();
+		Label *heading = memnew(Label);
+		heading->set_text("Extrusion");
+		ex->add_child(heading);
+		extrude_kind = memnew(OptionButton);
+		extrude_kind->set_name("ExtrudeKind");
+		for (const char *it : { "By Normal", "Along Normals", "Individual", "Free", "Toward 3D Cursor" }) {
+			extrude_kind->add_item(it);
+		}
+		extrude_kind->set_flat(true);
+		ex->add_child(extrude_kind);
+		extrude_even = memnew(CheckBox);
+		extrude_even->set_text("Even");
+		ex->add_child(extrude_even);
+		extrude_flip = memnew(CheckBox);
+		extrude_flip->set_text("Flip Normals");
+		ex->add_child(extrude_flip);
 		cutter_bar = cr;
 		hdr_cut_shape = memnew(OptionButton);
 		for (const char *it : { "Box", "Circle", "Polygon" }) {
@@ -1537,16 +1559,16 @@ void HewnDock::_build_tool_column() {
 	static const char *icons[HewnEditorPlugin::TOOLCOL_COUNT] = { "tool_select", "cursor", "tool_ruler", "tool_knife", "tool_loopcut", "tool_cutter", "tool_bisect", "tool_spin",
 		"tool_select_circle", "tool_lasso", "tool_paint", "tool_pencil", "tool_fill", "tool_picker", "tool_normals", "sc_draw", "sc_smooth", "sc_flatten",
 		"sc_grab", "sc_noise", "sc_terrace", "sc_pinch", "sc_inflate", "sc_crease", "sc_density", "scatter_add", "scatter_erase", "scatter_thin", "tool_pencil", "tool_clip",
-		"tool_paint", "tp_erase", "tp_blur", "tool_fill", "tool_picker", "tool_paint", "wp_add", "wp_sub", "sc_smooth", "tool_picker", "tool_pencil" };
+		"tool_paint", "tp_erase", "tp_blur", "tool_fill", "tool_picker", "tool_paint", "wp_add", "wp_sub", "sc_smooth", "tool_picker", "tool_pencil", "tool_extrude" };
 	static const char *tips[HewnEditorPlugin::TOOLCOL_COUNT] = { "Select Box", "3D Cursor (Shift+RMB)", "Ruler (Shift+M)", "Knife (K)", "Loop Cut (Ctrl+R)", "Box Cutter", "Bisect", "Spin",
 		"Select Circle", "Select Lasso", "Brush", "Pencil", "Paint Fill", "Eyedropper", "Normals", "Draw (Ctrl: lower)", "Smooth (Shift in any brush)",
 		"Flatten (Ctrl: to the height where the stroke began)", "Grab", "Noise", "Terrace", "Pinch (Ctrl: spread)", "Inflate (Ctrl: deflate)",
 		"Sharp Edge (Ctrl: a ridge)", "Density (the detail of the dynamic topology)", "Scatter Brush (Ctrl: erase, Shift: thin)", "Scatter Erase", "Scatter Thin",
 		"Draw Curve (a stroke from the 3D cursor's plane or on the surfaces)", "Clip (Alt+X): click 2 or 3 points, the plane through them cuts",
 		"Draw (B; Ctrl+click: eyedropper)", "Erase (E): a Detail layer see-through, the albedo as it was", "Blur", "Fill: the piece of the surface clicked", "Eyedropper",
-		"Draw: toward the weight (Ctrl+click: the bone there)", "Add the weight", "Subtract the weight", "Smooth the weights", "Sample: the weight under the click", "Pencil" };
+		"Draw: toward the weight (Ctrl+click: the bone there)", "Add the weight", "Subtract the weight", "Smooth the weights", "Sample: the weight under the click", "Pencil", "Extrusion" };
 	// (the order in the column: the sculpt tools, the paint tools, the selection ones, then the rest)
-	static const int order[HewnEditorPlugin::TOOLCOL_COUNT] = { 25, 26, 27, 28, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 30, 40, 31, 32, 33, 34, 35, 36, 37, 38, 39, 10, 11, 12, 13, 14, 0, 8, 9, 1, 2, 3, 4, 5, 6, 29, 7 };
+	static const int order[HewnEditorPlugin::TOOLCOL_COUNT] = { 25, 26, 27, 28, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 30, 40, 31, 32, 33, 34, 35, 36, 37, 38, 39, 10, 11, 12, 13, 14, 0, 8, 9, 1, 41, 2, 3, 4, 5, 6, 29, 7 };
 	for (int oi = 0; oi < TOOLCOL_N; oi++) {
 		const int i = order[oi];
 		PanelContainer *bl = block(tool_body);

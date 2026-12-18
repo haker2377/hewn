@@ -277,7 +277,7 @@ const std::vector<Field> &fields_for(const String &p_op) {
 			{ "offset", "Offset", F_INT, 0, 0, 1000, 1 } };
 		return checker;
 	}
-	if (p_op == "extrude_normals") {
+	if (p_op == "extrude_normals" || p_op == "extrude_tool") {
 		return extrude_normals;
 	}
 	if (p_op == "translate") {
@@ -333,6 +333,7 @@ const std::vector<Field> &fields_for(const String &p_op) {
 }
 
 String title_for(const String &p_op) {
+	if (p_op == "extrude_tool") return "Extrude";
 	if (p_op == "rope") {
 		return "Rope";
 	}

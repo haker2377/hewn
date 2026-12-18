@@ -841,6 +841,9 @@ public:
 	Button *show_gizmo = nullptr;
 	// the Box Cutter's settings in the header while it is the active tool (the same as the Edit tab's)
 	Control *cutter_bar = nullptr;
+	Control *cut_controls = nullptr, *extrude_controls = nullptr;
+	OptionButton *extrude_kind = nullptr;
+	CheckBox *extrude_even = nullptr, *extrude_flip = nullptr;
 	OptionButton *hdr_cut_shape = nullptr;
 	OptionButton *hdr_cut_op = nullptr;
 	CheckBox *hdr_cut_through = nullptr;
@@ -1212,6 +1215,7 @@ public:
 private:
 	enum Drag {
 		DRAG_NONE,
+		DRAG_EXTRUDE,
 		DRAG_PENDING, // mouse down, not moved enough yet
 		DRAG_BOX,
 		DRAG_HANDLE,
@@ -1634,6 +1638,20 @@ private:
 	void _on_extrude_menu_cam(Camera3D *p_cam, int p_id);
 	void _apply_select_linked();
 	void _separate(const String &p_how);
+	enum ExtrudeKind { EX_NORMAL, EX_NORMALS, EX_INDIVIDUAL, EX_FREE, EX_CURSOR };
+	bool extrude_tool = false;
+	int drag_extrude_kind = EX_NORMAL;
+	bool extrude_even = false, extrude_flip = false;
+	float extrude_distance = 0;
+	Vector3 extrude_direction;
+	bool _extrude_frame(Vector3 &center, Vector3 &axis) const;
+	bool _extrude_arrow(Camera3D *cam, Vector2 pos, Control *overlay = nullptr);
+	bool _begin_extrude_drag(Camera3D *cam);
+	void _update_extrude_drag(Camera3D *cam, bool snap);
+	void _finish_extrude_drag(bool confirm);
+	std::vector<Vector3> extrude_offsets;
+	void _prepare_extrusion(HewnMesh3D *n, int kind, bool even, bool flip);
+	void _move_extrusion(HewnMesh3D *n, Vector3 direction, float distance);
 	bool _extrude_edges_verts(hewn::Mesh &m, hewn::Selection &s, float p_dist);
 	uint64_t extrude_cam_id = 0;
 	int extrude_kind = 1; // 1 along normals, 2 individual faces
@@ -2533,6 +2551,7 @@ public:
 		TOOLCOL_WP_SMOOTH,
 		TOOLCOL_WP_SAMPLE,
 		TOOLCOL_TP_PENCIL,
+		TOOLCOL_EXTRUDE,
 		TOOLCOL_COUNT,
 	};
 	bool tool_shown(int p_tool) const; // the tools of the mode (object / edit / vertex paint)

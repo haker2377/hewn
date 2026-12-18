@@ -687,7 +687,11 @@ void HewnEditorPlugin::_draw_over_viewport(Control *p_overlay, Camera3D *cam) {
 		_draw_paint(p_overlay, cam); // (a selection tool in Vertex Paint: the color squares too)
 		return;
 	}
-	_draw_handles(p_overlay, cam);
+	if (active_tool() == TOOLCOL_EXTRUDE) {
+		_extrude_arrow(cam, mouse_pos, p_overlay);
+	} else {
+		_draw_handles(p_overlay, cam);
+	}
 	_draw_bisect_widget(p_overlay, cam);
 	_draw_select_region(p_overlay);
 }

@@ -80,7 +80,7 @@ int32_t HewnEditorPlugin::_forward_3d_gui_input(Camera3D *p_camera, const Ref<In
 		}
 		return AFTER_GUI_INPUT_PASS;
 	}
-	if (fk.is_valid() && !hotkeys_on && modal == MODAL_NONE && !remapping) {
+	if (fk.is_valid() && !hotkeys_on && modal == MODAL_NONE && drag != DRAG_EXTRUDE && !remapping) {
 		return AFTER_GUI_INPUT_PASS; // (Editor Settings > Hewn > Interface > Hotkeys off: keys inside a running tool still work)
 	}
 	if (wpaint) {
@@ -455,6 +455,19 @@ int32_t HewnEditorPlugin::_input_impl(Camera3D *p_camera, const Ref<InputEvent> 
 	Ref<InputEventMouseMotion> mm = p_event;
 	if (mm.is_valid()) {
 		mouse_pos = mm->get_position();
+	}
+	if (drag == DRAG_EXTRUDE) {
+		Ref<InputEventMouseButton> button = p_event;
+		Ref<InputEventKey> key = p_event;
+		if (mm.is_valid()) {
+			_update_extrude_drag(p_camera, snap_increment_on(mm->is_ctrl_pressed() || mm->is_meta_pressed()));
+		} else if (button.is_valid() && button->get_button_index() == MOUSE_BUTTON_LEFT && !button->is_pressed()) {
+			_finish_extrude_drag(true);
+		} else if ((button.is_valid() && button->get_button_index() == MOUSE_BUTTON_RIGHT && button->is_pressed()) ||
+				(key.is_valid() && key->is_pressed() && key_code(key) == KEY_ESCAPE)) {
+			_finish_extrude_drag(false);
+		}
+		return AFTER_GUI_INPUT_STOP;
 	}
 	{
 		// Ctrl / Shift + wheel in Vertex Paint: the brush, whichever tool (but the circle select's Ctrl+wheel)
@@ -976,7 +989,11 @@ int32_t HewnEditorPlugin::_input_impl(Camera3D *p_camera, const Ref<InputEvent> 
 				drag = DRAG_NONE;
 				return AFTER_GUI_INPUT_STOP;
 			}
-			drag_axis = press_alt ? -1 : _handle_hit(p_camera, press_pos);
+			if (active_tool() == TOOLCOL_EXTRUDE) {
+				drag_axis = !press_alt && _extrude_arrow(p_camera, press_pos) ? 0 : -1;
+			} else {
+				drag_axis = press_alt ? -1 : _handle_hit(p_camera, press_pos);
+			}
 			if (drag_axis < 0 && select_kind == 1) {
 				// the circle select tool: selects under the circle while held (Ctrl: deselects)
 				drag = DRAG_CIRCLE;
@@ -1044,7 +1061,13 @@ int32_t HewnEditorPlugin::_input_impl(Camera3D *p_camera, const Ref<InputEvent> 
 			return AFTER_GUI_INPUT_STOP;
 		}
 		if (drag == DRAG_PENDING && mouse_pos.distance_to(press_pos) > 3.0f) {
-			if (drag_axis >= 0) {
+			if (active_tool() == TOOLCOL_EXTRUDE) {
+				if (_begin_extrude_drag(p_camera)) {
+					_update_extrude_drag(p_camera, snap_increment_on(mm->is_ctrl_pressed() || mm->is_meta_pressed()));
+					return AFTER_GUI_INPUT_STOP;
+				}
+				drag = DRAG_BOX;
+			} else if (drag_axis >= 0) {
 				_begin_handle_drag(p_camera, drag_axis, press_shift);
 			} else if (select_kind == 2) {
 				drag = DRAG_LASSO;

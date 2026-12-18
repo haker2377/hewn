@@ -2910,6 +2910,12 @@ RU = {
     'Invalid GPL palette': 'Неверный формат палитры GPL',
     'Could not save palette': 'Не удалось сохранить палитру',
     'Add a color first': 'Сначала добавьте цвет',
+    "Extrusion": "Экструдирование",
+    "By Normal": "По нормали",
+    "Along Normals": "Вдоль нормалей",
+    "Free": "Свободно",
+    "Toward 3D Cursor": "К 3D-курсору",
+    "Even": "Равномерно",
 }
 
 # Names in the inspector only (where the same English word means something else in our panels).

@@ -71,6 +71,9 @@ int HewnEditorPlugin::active_tool() const {
 	if (hc_edit && hc_draw && _hc()) {
 		return TOOLCOL_CURVE_DRAW;
 	}
+	if (extrude_tool && modal == MODAL_NONE && mode != MODE_OBJECT && !vpaint) {
+		return TOOLCOL_EXTRUDE;
+	}
 	if (modal == MODAL_NONE && (mode != MODE_OBJECT || select_kind == 1) && select_kind > 0) {
 		return select_kind == 1 ? TOOLCOL_SEL_CIRCLE : TOOLCOL_SEL_LASSO; // (the circle: objects too)
 	}
@@ -121,6 +124,13 @@ void HewnEditorPlugin::select_tool(int p_tool) {
 	}
 	if (modal != MODAL_NONE) {
 		cancel_tool();
+	}
+	if (drag == DRAG_EXTRUDE) {
+		_finish_extrude_drag(false);
+	}
+	extrude_tool = p_tool == TOOLCOL_EXTRUDE;
+	if (extrude_tool) {
+		select_kind = 0;
 	}
 	if (p_tool == TOOLCOL_CURVE_DRAW) {
 		hc_op("draw");

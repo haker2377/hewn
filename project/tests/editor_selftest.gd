@@ -655,6 +655,84 @@ func _test_paint_materials(scene: Node) -> void:
 	await frames(5)
 
 
+func _test_extrude_tool(scene: Node) -> void:
+	var m := HewnMesh3D.new()
+	scene.add_child(m)
+	m.owner = scene
+	m.shape = 1
+	await select_node(m)
+	await key(KEY_TAB)
+	await key(KEY_3)
+	var base := EditorInterface.get_base_control()
+	var tool := base.find_child("Tool41", true, false) as Button
+	var kind := base.find_child("ExtrudeKind", true, false) as OptionButton
+	tool.pressed.emit()
+	await frames(3)
+	check(kind.is_visible_in_tree(), "Extrude settings in edit mode")
+	var f := visible_face(m)
+	var c := m.get_face_center(f)
+	var normal := m.get_face_normal(f)
+	var p := sp(m, c)
+	var q := sp(m, c + normal * 0.4)
+	if p.distance_to(q) < 5:
+		q = p + Vector2.UP * 30
+	await click(p)
+	var count := m.get_face_count()
+	await button(p, MOUSE_BUTTON_LEFT, true)
+	await move(q, false, MOUSE_BUTTON_MASK_LEFT)
+	check(m.get_face_count() == count + 4, "Extrude preview on the selected face")
+	await key(KEY_ESCAPE)
+	await button(q, MOUSE_BUTTON_LEFT, false)
+	check(m.get_face_count() == count, "Escape cancels extrusion")
+	await drag(p, q)
+	check(m.get_face_count() == count + 4 and kind.is_visible_in_tree(), "Extrude keeps the tool active")
+	var panel := surf.find_child("HewnLastOperation", true, false)
+	var fields := panel.find_children("*", "HewnDragField", true, false) if panel else []
+	if fields.size() == 1:
+		fields[0].value_changed.emit(0.25)
+		await frames(4)
+	check(m.get_face_center(f).is_equal_approx(c + normal * 0.25), "Extrude distance in last operation")
+	await undo(m)
+	check(m.get_face_count() == count and m.get_face_center(f).is_equal_approx(c), "Undo restores original face")
+	kind.select(3)
+	await drag(p, p + Vector2(30, 20))
+	check(m.get_face_count() == count + 4, "Free extrusion")
+	await undo(m)
+	for i in [1, 2]:
+		kind.select(i)
+		await drag(p, q)
+		check(m.get_face_count() == count + 4 and m.get_face_center(f).distance_to(c) > 0.001, "Extrude face mode %d" % i)
+		await undo(m)
+	kind.select(3)
+	await key(KEY_2)
+	check(kind.is_item_disabled(1) and kind.is_item_disabled(2), "Face-only extrusion modes disabled on edges")
+	var verts := m.get_face(f)
+	var v := m.get_vertex(verts[0])
+	var edge := sp(m, (v + m.get_vertex(verts[1])) * 0.5)
+	var delta := Vector2(32, -25)
+	await click(edge)
+	await drag(edge, edge + delta)
+	check(m.get_face_count() == count + 1, "Extrude a selected edge")
+	await undo(m)
+	await key(KEY_1)
+	var start := sp(m, v)
+	await click(start)
+	var nv := m.get_vertex_count()
+	await button(start, MOUSE_BUTTON_LEFT, true)
+	await move(start + delta, false, MOUSE_BUTTON_MASK_LEFT)
+	await button(start + delta, MOUSE_BUTTON_RIGHT, true)
+	await button(start + delta, MOUSE_BUTTON_RIGHT, false)
+	await button(start + delta, MOUSE_BUTTON_LEFT, false)
+	check(m.get_vertex_count() == nv, "Right click cancels extrusion")
+	await drag(start, start + delta)
+	check(m.get_vertex_count() == nv + 1, "Extrude a selected vertex")
+	kind.select(0)
+	base.find_child("Tool0", true, false).pressed.emit()
+	await key(KEY_TAB)
+	m.queue_free()
+	await frames(3)
+
+
 func _r88(scene: Node) -> void:
 	var m := HewnMesh3D.new()
 	m.name = "R88Paint%d" % Time.get_ticks_usec()
@@ -8239,6 +8317,7 @@ func _run() -> void:
 	await _r85(scene)
 	await _r86(scene)
 	await _r87(scene)
+	await _test_extrude_tool(scene)
 	# Texture creation notifications can intercept later simulated clicks in a small viewport.
 	var toaster := EditorInterface.get_editor_toaster()
 	var show_notifications := toaster.visible if toaster else false
