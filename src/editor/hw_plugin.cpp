@@ -1072,7 +1072,7 @@ void HewnEditorPlugin::_layout_toolbar() {
 		// (folded: only the small arrow is left, above the zoom bar; it stays at the edge)
 		const bool col_open = dock->tool_body && dock->tool_body->is_visible();
 		// (folded: a small tab right at the left edge of the view)
-		const float cx = col_open ? _left_offset(surface, cy - sr.position.y, col->get_combined_minimum_size().y, true, -8.0f) : 0.0f;
+		const float cx = col_open ? _left_offset(surface, cy - sr.position.y, col->get_combined_minimum_size().y, animate_tool_column, -8.0f) : 0.0f;
 		const Vector2 cpos(sr.position.x + cx, cy);
 		if (col->get_global_position() != cpos) {
 			col->set_global_position(cpos);
@@ -1278,6 +1278,7 @@ namespace {
 const char *SET_SUBDIV = "hewn/warnings/subdivide_face_limit";
 const char *SET_HEADER = "hewn/interface/show_header";
 const char *SET_TOOLS = "hewn/interface/show_tool_column";
+const char *SET_TOOL_ANIMATION = "hewn/interface/animate_tool_column";
 const char *SET_TOGGLE = "hewn/interface/toggle_on_color";
 const char *SET_KEYS = "hewn/interface/hotkeys";
 const char *SET_WRAP = "hewn/interface/wrap_cursor_at_viewport_edges";
@@ -1344,6 +1345,7 @@ void HewnEditorPlugin::register_editor_settings() {
 	add_editor_setting(es.ptr(), SET_SUBDIV, 200000, Variant::INT, PROPERTY_HINT_RANGE, "0,100000000,1000,or_greater");
 	add_editor_setting(es.ptr(), SET_HEADER, true, Variant::BOOL, PROPERTY_HINT_NONE, "");
 	add_editor_setting(es.ptr(), SET_TOOLS, true, Variant::BOOL, PROPERTY_HINT_NONE, "");
+	add_editor_setting(es.ptr(), SET_TOOL_ANIMATION, true, Variant::BOOL, PROPERTY_HINT_NONE, "");
 	add_editor_setting(es.ptr(), SET_TOGGLE, Color::html("5486d1"), Variant::COLOR, PROPERTY_HINT_COLOR_NO_ALPHA, "");
 	add_editor_setting(es.ptr(), SET_KEYS, true, Variant::BOOL, PROPERTY_HINT_NONE, "");
 	add_editor_setting(es.ptr(), SET_WRAP, true, Variant::BOOL, PROPERTY_HINT_NONE, "");
@@ -1446,6 +1448,7 @@ void HewnEditorPlugin::_on_editor_settings() {
 	_update_mcp();
 	show_header = es->has_setting(SET_HEADER) ? (bool)es->get_setting(SET_HEADER) : true;
 	show_tools = es->has_setting(SET_TOOLS) ? (bool)es->get_setting(SET_TOOLS) : true;
+	animate_tool_column = !es->has_setting(SET_TOOL_ANIMATION) || (bool)es->get_setting(SET_TOOL_ANIMATION);
 	if (dock) {
 		// the background of the buttons that are on, in the header and the tool column
 		const Color tc = es->has_setting(SET_TOGGLE) ? (Color)es->get_setting(SET_TOGGLE) : Color::html("5486d1");

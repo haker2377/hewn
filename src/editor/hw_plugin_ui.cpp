@@ -299,10 +299,10 @@ void HewnEditorPlugin::_note_zoom_bar(const Ref<InputEvent> &p_event) {
 
 // x of a left panel in the viewport (pixels from its left edge) whose rows p_y .. p_y + p_h are given:
 // at the edge, or right of the zoom bar while it shows next to the panel.
-float HewnEditorPlugin::_left_offset(Control *p_surface, float p_y, float p_h, bool p_can_move, float p_extra) const {
+float HewnEditorPlugin::_left_offset(Control *p_surface, float p_y, float p_h, bool p_animate, float p_extra) const {
 	const float s = EditorInterface::get_singleton()->get_editor_scale();
 	const float edge = 6.0f * s; // a small gap from the edge of the viewport
-	if (!p_can_move || !p_surface) {
+	if (!p_surface) {
 		return edge;
 	}
 	// the bar: the middle half of the viewport height, its icon and text under it
@@ -312,7 +312,8 @@ float HewnEditorPlugin::_left_offset(Control *p_surface, float p_y, float p_h, b
 	if (p_y > bottom || p_y + p_h < top) {
 		return edge;
 	}
-	return edge + (left_gutter() + (10.0f + p_extra) * s - edge) * zoom_bar_t; // (clear of the bar's "12 m" too)
+	const float progress = p_animate ? zoom_bar_t : (Time::get_singleton()->get_ticks_msec() < zoom_bar_until ? 1.0f : 0.0f);
+	return edge + (left_gutter() + (10.0f + p_extra) * s - edge) * progress; // (clear of the bar's "12 m" too)
 }
 
 // Bottom left of the viewport; a panel too tall to stay under the tool column goes right of it.

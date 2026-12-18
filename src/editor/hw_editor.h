@@ -2376,7 +2376,7 @@ private:
 	uint64_t zoom_bar_until = 0;
 	float zoom_bar_t = 0.0f; // 0 at the edge .. 1 right of the bar
 	void _note_zoom_bar(const Ref<InputEvent> &p_event);
-	float _left_offset(Control *p_surface, float p_y, float p_h, bool p_can_move = true, float p_extra = 0.0f) const;
+	float _left_offset(Control *p_surface, float p_y, float p_h, bool p_animate, float p_extra) const;
 	Vector2 _left_panel_pos(Control *p_surface, Control *p_panel) const;
 	void _compact_panel(PanelContainer *p_panel, GridContainer *p_body);
 	void _compact_label(Label *p_label, const String &p_text);
@@ -2969,6 +2969,7 @@ public:
 	Node *selftest = nullptr; // (tests/editor_selftest.gd, only with HW_SELFTEST and the other probe variables)
 	bool show_header = true;
 	bool show_tools = true;
+	bool animate_tool_column = true;
 	// Element Inspector (hw_element_inspector.cpp): all that is known of the selection, bottom right, dragged
 	uint64_t ei_hash = 0;
 	Dictionary ei_open; // section -> unfolded
