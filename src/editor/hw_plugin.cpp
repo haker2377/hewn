@@ -1350,7 +1350,7 @@ void HewnEditorPlugin::register_editor_settings() {
 	if (!es->has_setting(SET_TOOL_MOTION) && es->has_setting(legacy_motion) && !(bool)es->get_setting(legacy_motion)) {
 		es->set_setting(SET_TOOL_MOTION, 1);
 	}
-	add_editor_setting(es.ptr(), SET_TOOL_MOTION, 0, Variant::INT, PROPERTY_HINT_ENUM, T("Smooth,Instant,Fixed"));
+	add_editor_setting(es.ptr(), SET_TOOL_MOTION, 0, Variant::INT, PROPERTY_HINT_ENUM, T("Smooth,Instant,Always at Edge,Always Offset"));
 	add_editor_setting(es.ptr(), SET_TOGGLE, Color::html("5486d1"), Variant::COLOR, PROPERTY_HINT_COLOR_NO_ALPHA, "");
 	add_editor_setting(es.ptr(), SET_KEYS, true, Variant::BOOL, PROPERTY_HINT_NONE, "");
 	add_editor_setting(es.ptr(), SET_WRAP, true, Variant::BOOL, PROPERTY_HINT_NONE, "");

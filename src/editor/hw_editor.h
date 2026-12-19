@@ -2976,7 +2976,7 @@ public:
 	Node *selftest = nullptr; // (tests/editor_selftest.gd, only with HW_SELFTEST and the other probe variables)
 	bool show_header = true;
 	bool show_tools = true;
-	int tool_column_motion = 0; // 0 smooth, 1 instant, 2 fixed
+	int tool_column_motion = 0; // 0 smooth, 1 instant, 2 always at edge, 3 always offset
 	// Element Inspector (hw_element_inspector.cpp): all that is known of the selection, bottom right, dragged
 	uint64_t ei_hash = 0;
 	Dictionary ei_open; // section -> unfolded

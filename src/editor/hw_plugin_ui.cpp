@@ -306,6 +306,10 @@ float HewnEditorPlugin::_left_offset(Control *p_surface, float p_y, float p_h, i
 	if (!p_surface || p_motion == 2) {
 		return edge;
 	}
+	const float offset = left_gutter() + (10.0f + p_extra) * s;
+	if (p_motion == 3) {
+		return offset;
+	}
 	// the bar: the middle half of the viewport height, its icon and text under it
 	const float h = p_surface->get_size().y;
 	const float top = h * 0.25f - 4.0f * s;
@@ -314,7 +318,7 @@ float HewnEditorPlugin::_left_offset(Control *p_surface, float p_y, float p_h, i
 		return edge;
 	}
 	const float progress = p_motion == 0 ? zoom_bar_t : (Time::get_singleton()->get_ticks_msec() < zoom_bar_until ? 1.0f : 0.0f);
-	return edge + (left_gutter() + (10.0f + p_extra) * s - edge) * progress; // (clear of the bar's "12 m" too)
+	return edge + (offset - edge) * progress; // (clear of the bar's "12 m" too)
 }
 
 // Bottom left of the viewport; a panel too tall to stay under the tool column goes right of it.

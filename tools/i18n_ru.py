@@ -2929,7 +2929,7 @@ RU = {
     "Anti-aliasing": "Сглаживание",
     "Maximum difference per channel (0-255)": "Максимальное отличие по каждому каналу (0–255)",
     "Extend fill beyond the UV boundary (pixels)": "Расширение заливки за границу UV в пикселях",
-    "Smooth,Instant,Fixed": "Плавно,Мгновенно,Не смещать",
+    "Smooth,Instant,Always at Edge,Always Offset": "Плавно,Мгновенно,Всегда у края,Всегда с отступом",
     "Material previews in Textures": "Предпросмотр материалов в разделе текстур",
 }
 
