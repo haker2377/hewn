@@ -4759,6 +4759,12 @@ void HewnMesh3D::merge_from(HewnMesh3D *p_other) {
 	int next = 1;
 	const int base = (int)data.pos.size();
 	data.pos.insert(data.pos.end(), part.pos.begin(), part.pos.end());
+	for (const auto &edge : src.wires) {
+		data.wires.emplace_back(base + edge.first, base + edge.second);
+	}
+	for (int point : src.points) {
+		data.points.push_back(base + point);
+	}
 	for (hewn::Face &face : part.faces) {
 		for (int &v : face.v) {
 			v += base;

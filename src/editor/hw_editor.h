@@ -2383,7 +2383,7 @@ private:
 	uint64_t zoom_bar_until = 0;
 	float zoom_bar_t = 0.0f; // 0 at the edge .. 1 right of the bar
 	void _note_zoom_bar(const Ref<InputEvent> &p_event);
-	float _left_offset(Control *p_surface, float p_y, float p_h, bool p_animate, float p_extra) const;
+	float _left_offset(Control *p_surface, float p_y, float p_h, int p_motion, float p_extra) const;
 	Vector2 _left_panel_pos(Control *p_surface, Control *p_panel) const;
 	void _compact_panel(PanelContainer *p_panel, GridContainer *p_body);
 	void _compact_label(Label *p_label, const String &p_text);
@@ -2976,7 +2976,7 @@ public:
 	Node *selftest = nullptr; // (tests/editor_selftest.gd, only with HW_SELFTEST and the other probe variables)
 	bool show_header = true;
 	bool show_tools = true;
-	bool animate_tool_column = true;
+	int tool_column_motion = 0; // 0 smooth, 1 instant, 2 fixed
 	// Element Inspector (hw_element_inspector.cpp): all that is known of the selection, bottom right, dragged
 	uint64_t ei_hash = 0;
 	Dictionary ei_open; // section -> unfolded
@@ -3155,13 +3155,6 @@ public:
 	bool tp_stamp_alpha = false;
 	uint64_t tp_stamp_id = 0, tp_stencil_id = 0;
 	uint32_t tp_seed = 1;
-	struct TPUndo {
-		int tex = 0;
-		std::vector<int> tiles;
-		std::vector<std::vector<uint8_t>> before, after;
-	};
-	std::map<int, TPUndo> tp_undo;
-	int tp_undo_next = 1;
 	MeshInstance3D *tp_mesh() const;
 	bool enter_tpaint();
 	void exit_tpaint(bool p_reselect = true);
@@ -3192,7 +3185,7 @@ public:
 	bool _tp_save(int p_tex);
 	void tp_save_all();
 	void tp_menu(int p_id);
-	void _tp_undo_apply(int p_id, bool p_after);
+	void _tp_undo_apply(const Ref<class HewnPaintUndo> &p_step, bool p_after);
 	void _tp_load_stamp();
 	void _tp_wheel(const Ref<InputEventMouseButton> &mb);
 	int32_t _tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_event);

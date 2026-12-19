@@ -6,6 +6,7 @@
 // change the size and the strength. A stroke is one undo step (the 64x64 tiles it changed); the files are written
 // when the scene is saved and when the mode is left.
 #include "hw_editor.h"
+#include "hw_paint_undo.h"
 #include "hw_textures.h"
 #include "hw_bvh.h"
 #include <godot_cpp/classes/geometry3d.hpp>
@@ -876,7 +877,9 @@ HewnEditorPlugin::TPTile &HewnEditorPlugin::_tp_tile(int p_tex, int p_tile) {
 	for (int y = 0; y < h; y++) {
 		memcpy(&tl.before[(size_t)y * w * 4], &t.px[((size_t)(y0 + y) * t.w + x0) * 4], (size_t)w * 4);
 	}
-	tl.w.assign((size_t)w * h, 0.0f);
+	if (tp_tool <= 1) {
+		tl.w.assign((size_t)w * h, 0.0f);
+	}
 	return tl;
 }
 
@@ -1226,7 +1229,36 @@ void HewnEditorPlugin::_tp_stroke_to(const Vector2 &p_pos) {
 	tp_last = p_pos;
 }
 
-// The stroke's undo step: the tiles it changed, before and after.
+void HewnPaintUndo::add(int index, const PackedByteArray &data) {
+	constexpr int64_t limit = 256LL << 20;
+	if (resident + data.size() > limit) {
+		if (spill.is_null()) {
+			spill = FileAccess::create_temp(FileAccess::WRITE_READ, "hewn_paint");
+		}
+		if (spill.is_valid()) {
+			const int64_t offset = spill->get_position();
+			if (spill->store_buffer(data)) {
+				tiles.push_back({ index, offset, data.size(), {} });
+				return;
+			}
+		}
+		// Keep undo working in memory if temporary storage is unavailable.
+	}
+	bytes += data.size();
+	resident += data.size();
+	tiles.push_back({ index, 0, data.size(), data });
+}
+
+PackedByteArray HewnPaintUndo::read(const Tile &tile) const {
+	if (!tile.data.is_empty()) {
+		return tile.data;
+	}
+	spill->seek(tile.offset);
+	return spill->get_buffer(tile.length);
+}
+
+// Save the changed tiles directly in the history. Compress each pair before advancing
+// so a large fill never needs uncompressed copies of the entire result.
 void HewnEditorPlugin::_tp_stroke_end() {
 	if (tp_painting && !tp_moved && tp_tool <= 2) {
 		_tp_dab(tp_last, 1.0f, Vector2()); // a click uses the view captured at press
@@ -1235,25 +1267,34 @@ void HewnEditorPlugin::_tp_stroke_end() {
 	if (tp_stroke.empty()) {
 		return;
 	}
-	std::map<int, TPUndo> by_tex;
+	std::map<int, Ref<HewnPaintUndo>> by_tex;
 	for (auto &it : tp_stroke) {
-		const TPTile &tl = it.second;
+		TPTile &tl = it.second;
 		const HwPaintTexture &t = tp_tex[tl.tex];
 		const int tx = (t.w + TILE - 1) / TILE;
 		const int x0 = (tl.tile % tx) * TILE, y0 = (tl.tile / tx) * TILE;
 		const int w = MIN(TILE, t.w - x0), h = MIN(TILE, t.h - y0);
-		std::vector<uint8_t> after((size_t)w * h * 4);
+		const size_t size = (size_t)w * h * 4;
+		PackedByteArray pair;
+		pair.resize(2 * size);
+		uint8_t *raw = pair.ptrw();
+		memcpy(raw, tl.before.data(), size);
 		for (int y = 0; y < h; y++) {
-			memcpy(&after[(size_t)y * w * 4], &t.px[((size_t)(y0 + y) * t.w + x0) * 4], (size_t)w * 4);
+			memcpy(raw + size + (size_t)y * w * 4, &t.px[((size_t)(y0 + y) * t.w + x0) * 4], (size_t)w * 4);
 		}
-		if (after == tl.before) {
+		std::vector<uint8_t>().swap(tl.before);
+		std::vector<float>().swap(tl.w);
+		if (memcmp(raw, raw + size, size) == 0) {
 			continue;
 		}
-		TPUndo &u = by_tex[tl.tex];
-		u.tex = tl.tex;
-		u.tiles.push_back(tl.tile);
-		u.before.push_back(tl.before);
-		u.after.push_back(after);
+		Ref<HewnPaintUndo> &u = by_tex[tl.tex];
+		if (u.is_null()) {
+			u.instantiate();
+			u->tex = tl.tex;
+			u->width = t.w;
+			u->height = t.h;
+		}
+		u->add(tl.tile, pair.compress(FileAccess::COMPRESSION_ZSTD));
 	}
 	tp_stroke.clear();
 	if (by_tex.empty()) {
@@ -1264,36 +1305,17 @@ void HewnEditorPlugin::_tp_stroke_end() {
 	MeshInstance3D *mi = tp_mesh();
 	ur->create_action(names[CLAMP(tp_tool, 0, 5)], UndoRedo::MERGE_DISABLE, mi ? (Object *)mi : (Object *)this);
 	for (auto &bt : by_tex) {
-		const int id = tp_undo_next++;
-		tp_undo[id] = bt.second;
-		ur->add_do_method(this, "_tp_undo_apply", id, true);
-		ur->add_undo_method(this, "_tp_undo_apply", id, false);
+		ur->add_do_method(this, "_tp_undo_apply", bt.second.ptr(), true);
+		ur->add_undo_method(this, "_tp_undo_apply", bt.second.ptr(), false);
 	}
 	ur->commit_action(false);
-	// the history kept to 256 MB: the oldest strokes' tiles let go (their undo steps then do nothing)
-	const size_t LIMIT = (size_t)256 << 20;
-	size_t total = 0;
-	for (const auto &u : tp_undo) {
-		for (size_t i = 0; i < u.second.before.size(); i++) {
-			total += u.second.before[i].size() + u.second.after[i].size();
-		}
-	}
-	while (total > LIMIT && tp_undo.size() > 1) {
-		auto oldest = tp_undo.begin();
-		for (size_t i = 0; i < oldest->second.before.size(); i++) {
-			total -= oldest->second.before[i].size() + oldest->second.after[i].size();
-		}
-		tp_undo.erase(oldest);
-	}
 }
 
-void HewnEditorPlugin::_tp_undo_apply(int p_id, bool p_after) {
-	auto it = tp_undo.find(p_id);
-	if (it == tp_undo.end() || it->second.tex < 0 || it->second.tex >= (int)tp_tex.size()) {
+void HewnEditorPlugin::_tp_undo_apply(const Ref<HewnPaintUndo> &p_step, bool p_after) {
+	if (p_step.is_null() || p_step->tex < 0 || p_step->tex >= (int)tp_tex.size()) {
 		return;
 	}
-	const TPUndo &u = it->second;
-	HwPaintTexture &t = tp_tex[u.tex];
+	HwPaintTexture &t = tp_tex[p_step->tex];
 	if (t.px.empty()) {
 		// (out of the mode: the picture loaded again from its texture)
 		if (!read_picture(t)) {
@@ -1301,21 +1323,22 @@ void HewnEditorPlugin::_tp_undo_apply(int p_id, bool p_after) {
 		}
 		t.orig = t.px;
 	}
+	ERR_FAIL_COND_MSG(t.w != p_step->width || t.h != p_step->height, "Texture size changed since this stroke");
 	const int tx = (t.w + TILE - 1) / TILE;
-	for (size_t i = 0; i < u.tiles.size(); i++) {
-		const int x0 = (u.tiles[i] % tx) * TILE, y0 = (u.tiles[i] / tx) * TILE;
+	for (const auto &tile : p_step->tiles) {
+		const int x0 = (tile.index % tx) * TILE, y0 = (tile.index / tx) * TILE;
 		const int w = MIN(TILE, t.w - x0), h = MIN(TILE, t.h - y0);
-		const std::vector<uint8_t> &src = p_after ? u.after[i] : u.before[i];
-		if (src.size() != (size_t)w * h * 4) {
-			continue;
-		}
+		const int size = w * h * 4;
+		const PackedByteArray pair = p_step->read(tile).decompress(2 * size, FileAccess::COMPRESSION_ZSTD);
+		ERR_FAIL_COND_MSG(pair.size() != 2 * size, "Failed to read texture paint history");
+		const uint8_t *src = pair.ptr() + (p_after ? size : 0);
 		for (int y = 0; y < h; y++) {
-			memcpy(&t.px[((size_t)(y0 + y) * t.w + x0) * 4], &src[(size_t)y * w * 4], (size_t)w * 4);
+			memcpy(&t.px[((size_t)(y0 + y) * t.w + x0) * 4], src + (size_t)y * w * 4, (size_t)w * 4);
 		}
 	}
 	t.dirty = t.unsaved = true;
 	if (!tpaint) {
-		_tp_show(u.tex); // (and written when the scene is saved)
+		_tp_show(p_step->tex); // (and written when the scene is saved)
 	}
 	update_overlays();
 }
@@ -1421,11 +1444,7 @@ void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 	auto paint = [&](int X, int Y, float weight) {
 		TPTile &tl = _tp_tile(ps.target, (Y / TILE) * tiles_x + X / TILE);
 		const int tw = MIN(TILE, W - (X / TILE) * TILE);
-		float &acc = tl.w[(size_t)(Y % TILE) * tw + (X % TILE)];
-		if (acc >= weight) {
-			return;
-		}
-		acc = weight;
+		// Repeated coverage uses the same original texel and weight.
 		const uint8_t *base = &tl.before[((size_t)(Y % TILE) * tw + (X % TILE)) * 4];
 		uint8_t *dst = &tx.px[((size_t)Y * W + X) * 4];
 		const float cc[4] = { col.r, col.g, col.b, col.a };

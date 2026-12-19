@@ -25,6 +25,8 @@
 #include <godot_cpp/classes/grid_container.hpp>
 #include <godot_cpp/classes/h_box_container.hpp>
 #include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
+#include <godot_cpp/classes/resource_uid.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/popup_menu.hpp>
@@ -167,6 +169,16 @@ void HewnTextureBrowser::setup(HewnEditorPlugin *p_plugin) {
 	search->connect("text_changed", callable_mp(this, &HewnTextureBrowser::_on_search_changed));
 	bar->add_child(search);
 	bar->add_child(memnew(VSeparator));
+	OptionButton *preview = memnew(OptionButton);
+	preview->set_name("MaterialPreview");
+	preview->set_flat(true);
+	preview->add_item(T("Sphere"));
+	preview->add_item(T("Albedo"));
+	preview->set_tooltip_text(T("Material previews in Textures"));
+	flat_preview = es.is_valid() && settings_on() && (bool)es->get_project_metadata("hewn", "texture_albedo_preview", false);
+	preview->select(flat_preview ? 1 : 0);
+	preview->connect("item_selected", callable_mp(this, &HewnTextureBrowser::_on_preview_mode));
+	bar->add_child(preview);
 	thumb_size = memnew(HSlider);
 	thumb_size->set_min(32);
 	thumb_size->set_max(192);
@@ -321,11 +333,104 @@ void HewnTextureBrowser::_on_list_scrolled(double p_value) {
 }
 
 void HewnTextureBrowser::_on_reimported(const PackedStringArray &p_files) {
+	_invalidate_material_previews();
 	// (an image changed: its thumbnail made again)
 	for (int64_t i = 0; i < p_files.size(); i++) {
 		thumbs.erase(p_files[i]);
 		thumbs_asked.erase(p_files[i]);
 	}
+	refresh_queued = true;
+	set_process(true);
+}
+
+void HewnTextureBrowser::_on_preview_mode(int p_mode) {
+	flat_preview = p_mode == 1;
+	Ref<EditorSettings> es = EditorInterface::get_singleton()->get_editor_settings();
+	if (es.is_valid() && settings_on()) {
+		es->set_project_metadata("hewn", "texture_albedo_preview", flat_preview);
+	}
+	_invalidate_material_previews();
+	_refresh();
+}
+
+void HewnTextureBrowser::_invalidate_material_previews() {
+	++preview_epoch;
+	std::vector<String> stale;
+	for (const auto &entry : thumbs) {
+		if (!is_image(entry.key)) {
+			stale.push_back(entry.key);
+		}
+	}
+	for (const String &path : stale) {
+		thumbs.erase(path);
+	}
+	thumbs_asked.clear();
+}
+
+// Read the external albedo reference without loading all the maps of a text material.
+static String albedo_path(const String &path) {
+	if (path.get_extension().to_lower() != "tres") {
+		return {};
+	}
+	const String text = FileAccess::get_file_as_string(path);
+	const int root = text.rfind("[resource]");
+	if (root < 0) {
+		return {};
+	}
+	const String key = "\nalbedo_texture = ExtResource(\"";
+	const int at = text.find(key, root);
+	if (at < 0) {
+		return {};
+	}
+	const int start = at + key.length();
+	const String id = text.substr(start).get_slice("\"", 0);
+	for (const String &line : text.substr(0, root).split("\n")) {
+		if (!line.begins_with("[ext_resource ") || !line.contains(" id=\"" + id + "\"")) {
+			continue;
+		}
+		if (line.contains(" uid=\"")) {
+			ResourceUID *ids = ResourceUID::get_singleton();
+			const int64_t uid = ids->text_to_id(line.get_slice(" uid=\"", 1).get_slice("\"", 0));
+			if (ids->has_id(uid)) {
+				return ids->get_id_path(uid);
+			}
+		}
+		return line.get_slice(" path=\"", 1).get_slice("\"", 0);
+	}
+	return {};
+}
+
+bool HewnTextureBrowser::_queue_albedo(const String &path, const Array &userdata) {
+	EditorResourcePreview *rp = EditorInterface::get_singleton()->get_resource_previewer();
+	const String image = albedo_path(path);
+	if (is_image(image) && FileAccess::file_exists(image)) {
+		rp->queue_resource_preview(image, this, "_on_preview", userdata);
+		return true;
+	}
+	Ref<Material> material = ResourceLoader::get_singleton()->load(path);
+	Ref<BaseMaterial3D> base = material;
+	Ref<ShaderMaterial> shader = material;
+	Ref<Texture2D> texture;
+	if (base.is_valid()) {
+		texture = base->get_texture(BaseMaterial3D::TEXTURE_ALBEDO);
+		if (texture.is_null()) {
+			Ref<Image> tile = Image::create_empty(32, 32, false, Image::FORMAT_RGBA8);
+			tile->fill(base->get_albedo());
+			_on_preview(path, ImageTexture::create_from_image(tile), {}, userdata);
+			return true;
+		}
+	} else if (shader.is_valid()) {
+		texture = shader->get_shader_parameter("albedo_texture");
+	}
+	if (texture.is_null()) {
+		return false;
+	}
+	if (is_image(texture->get_path())) {
+		rp->queue_resource_preview(texture->get_path(), this, "_on_preview", userdata);
+	} else {
+		rp->queue_edited_resource_preview(texture, this, "_on_preview", userdata);
+	}
+	return true;
 }
 
 // The tiles in view (and a row or two past them) without a thumbnail yet: asked from the previewer, a few a frame
@@ -353,14 +458,18 @@ void HewnTextureBrowser::_ask_thumbs() {
 		}
 		thumbs_asked.insert(f);
 		Array ud;
-		ud.push_back((int64_t)generation);
+		ud.push_back(preview_epoch);
 		ud.push_back(i);
-		rp->queue_resource_preview(f, this, "_on_preview", ud);
+		ud.push_back(f);
+		if (!flat_preview || is_image(f) || !_queue_albedo(f, ud)) {
+			rp->queue_resource_preview(f, this, "_on_preview", ud);
+		}
 		asked++;
 	}
 }
 
 void HewnTextureBrowser::_queue_refresh() {
+	_invalidate_material_previews();
 	mat_index_dirty = true; // (a file changed: maybe a material)
 	refresh_queued = true;
 	set_process(true);
@@ -433,7 +542,6 @@ void HewnTextureBrowser::_refresh() {
 	if (!list) {
 		return;
 	}
-	generation++;
 	path_edit->set_text(dir);
 	back_button->set_disabled(history_pos <= 0);
 	forward_button->set_disabled(history_pos + 1 >= (int)history.size());
@@ -520,17 +628,25 @@ void HewnTextureBrowser::_refresh() {
 
 void HewnTextureBrowser::_on_preview(const String &p_path, const Ref<Texture2D> &p_preview, const Ref<Texture2D> &p_thumb, const Variant &p_userdata) {
 	const Array ud = p_userdata;
-	thumbs_asked.erase(p_path);
-	if (ud.size() < 2 || p_preview.is_null()) {
+	if (ud.size() != 3 || (int)ud[0] != preview_epoch) {
 		return;
 	}
-	thumbs[p_path] = p_preview;
+	const String path = ud[2];
+	if (p_preview.is_null() && path != p_path) {
+		EditorInterface::get_singleton()->get_resource_previewer()->queue_resource_preview(path, this, "_on_preview", ud);
+		return;
+	}
+	thumbs_asked.erase(path);
+	if (p_preview.is_null()) {
+		return;
+	}
+	thumbs[path] = p_preview;
 	// (the tile it was asked for, or the same file in a newer listing)
 	int i = ud[1];
-	if (i < 0 || i >= list->get_item_count() || String(list->get_item_metadata(i)) != p_path) {
+	if (i < 0 || i >= list->get_item_count() || String(list->get_item_metadata(i)) != path) {
 		i = -1;
 		for (int j = 0; j < list->get_item_count(); j++) {
-			if (String(list->get_item_metadata(j)) == p_path) {
+			if (String(list->get_item_metadata(j)) == path) {
 				i = j;
 				break;
 			}

@@ -2289,6 +2289,8 @@ void HewnQuadPlugin::_notification(int p_what) {
 			quad_dock = nullptr;
 			view = nullptr;
 		} else if (view) {
+			// A replacement can be created before the old main screen is freed.
+			view->set_name("HewnQuadClosing");
 			view->queue_free();
 			view = nullptr;
 		}

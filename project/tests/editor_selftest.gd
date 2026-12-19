@@ -710,6 +710,14 @@ func _test_texture_fill(scene: Node) -> void:
 		await _tp_file(path, true)
 		line = Image.load_from_file(ProjectSettings.globalize_path(path))
 		check(line.get_pixel(4, 11).is_equal_approx(Color.RED) and line.get_pixel(2, 2).g > 0.3, "global color fill includes disconnected matching pixels")
+		await undo(m)
+		await _tp_file(path, true)
+		check(Image.load_from_file(ProjectSettings.globalize_path(path)).get_pixel(4, 11).is_equal_approx(Color.BLACK), "undo restores the previous fill color")
+		var ur := EditorInterface.get_editor_undo_redo()
+		ur.get_history_undo_redo(ur.get_object_history_id(m)).redo()
+		await frames(2)
+		await _tp_file(path, true)
+		check(Image.load_from_file(ProjectSettings.globalize_path(path)).get_data() == line.get_data(), "redo restores the full painted image")
 		contiguous.button_pressed = true
 		base.find_child("Tool30", true, false).pressed.emit()
 		color.color = Color.BLACK
@@ -1455,7 +1463,8 @@ func _r93(scene: Node) -> void:
 	for f in DirAccess.get_files_at("res://.godot/editor"):
 		if f.begins_with("selftest_scene.tscn-"):
 			states[f] = FileAccess.get_file_as_bytes("res://.godot/editor/" + f)
-	EditorInterface.save_scene()
+	# The headless renderer has no viewport image for a scene thumbnail.
+	EditorInterface.save_scene_as(scene.scene_file_path, DisplayServer.get_name() != "headless")
 	await frames(3)
 	for f in DirAccess.get_files_at("res://.godot/editor"):
 		if f.begins_with("selftest_scene.tscn-"):

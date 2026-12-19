@@ -300,10 +300,10 @@ void HewnEditorPlugin::_note_zoom_bar(const Ref<InputEvent> &p_event) {
 
 // x of a left panel in the viewport (pixels from its left edge) whose rows p_y .. p_y + p_h are given:
 // at the edge, or right of the zoom bar while it shows next to the panel.
-float HewnEditorPlugin::_left_offset(Control *p_surface, float p_y, float p_h, bool p_animate, float p_extra) const {
+float HewnEditorPlugin::_left_offset(Control *p_surface, float p_y, float p_h, int p_motion, float p_extra) const {
 	const float s = EditorInterface::get_singleton()->get_editor_scale();
 	const float edge = 6.0f * s; // a small gap from the edge of the viewport
-	if (!p_surface) {
+	if (!p_surface || p_motion == 2) {
 		return edge;
 	}
 	// the bar: the middle half of the viewport height, its icon and text under it
@@ -313,7 +313,7 @@ float HewnEditorPlugin::_left_offset(Control *p_surface, float p_y, float p_h, b
 	if (p_y > bottom || p_y + p_h < top) {
 		return edge;
 	}
-	const float progress = p_animate ? zoom_bar_t : (Time::get_singleton()->get_ticks_msec() < zoom_bar_until ? 1.0f : 0.0f);
+	const float progress = p_motion == 0 ? zoom_bar_t : (Time::get_singleton()->get_ticks_msec() < zoom_bar_until ? 1.0f : 0.0f);
 	return edge + (left_gutter() + (10.0f + p_extra) * s - edge) * progress; // (clear of the bar's "12 m" too)
 }
 
@@ -321,7 +321,7 @@ float HewnEditorPlugin::_left_offset(Control *p_surface, float p_y, float p_h, b
 Vector2 HewnEditorPlugin::_left_panel_pos(Control *p_surface, Control *p_panel) const {
 	const Vector2 size = p_panel->get_combined_minimum_size();
 	const float y = MAX(4.0f, p_surface->get_size().y - size.y - 10.0f);
-	float x = _left_offset(p_surface, y, size.y, true, 15.0f); // (the bottom panels: a little more room)
+	float x = _left_offset(p_surface, y, size.y, tool_column_motion, 15.0f); // (the bottom panels: a little more room)
 	Control *col = dock ? dock->tool_column : nullptr;
 	if (col && col->is_visible_in_tree()) {
 		const Rect2 cr(col->get_global_position() - p_surface->get_global_position(), col->get_size());

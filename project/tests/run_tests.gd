@@ -1004,6 +1004,7 @@ func _run() -> void:
 	_test_sweep_corners_gaps()
 	_test_scatter_rotation_collision()
 	_test_merge_uvs()
+	_test_merge_loose()
 	_test_inner_faces()
 	_test_boolean_clean()
 
@@ -4622,6 +4623,25 @@ func _test_boolean_clean() -> void:
 
 
 # Ctrl+J must keep the same UV at every corner, including faces reversed by a reflection.
+func _test_merge_loose() -> void:
+	var dst := make(1)
+	var src := make(1)
+	var data := src.get_state()
+	var n := (data.positions as PackedVector3Array).size()
+	var base := (dst.get_state().positions as PackedVector3Array).size()
+	data.positions.append_array(PackedVector3Array([Vector3(3,0,0), Vector3(4,0,0), Vector3(5,0,0)]))
+	data.wires = PackedInt32Array([n, n + 1])
+	data.points = PackedInt32Array([n + 2])
+	src.set_state(data)
+	src.position = Vector3(0, 2, 0)
+	dst.merge_from(src)
+	var merged := dst.get_state()
+	check(merged.get("wires") == PackedInt32Array([base + n, base + n + 1]), "merge keeps loose edges")
+	check(merged.get("points") == PackedInt32Array([base + n + 2]) and merged.positions[base + n + 2] == Vector3(5,2,0), "merge transforms and keeps isolated vertices")
+	src.free()
+	dst.free()
+
+
 func _test_merge_uvs() -> void:
 	var dst := make(1)
 	dst.position = Vector3(1.25, 2.3, -0.75)

@@ -2929,6 +2929,8 @@ RU = {
     "Anti-aliasing": "Сглаживание",
     "Maximum difference per channel (0-255)": "Максимальное отличие по каждому каналу (0–255)",
     "Extend fill beyond the UV boundary (pixels)": "Расширение заливки за границу UV в пикселях",
+    "Smooth,Instant,Fixed": "Плавно,Мгновенно,Не смещать",
+    "Material previews in Textures": "Предпросмотр материалов в разделе текстур",
 }
 
 # Names in the inspector only (where the same English word means something else in our panels).

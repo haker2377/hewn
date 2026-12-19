@@ -4,6 +4,7 @@
 // the rest pose, copied and pasted (also flipped), hidden, and keyed into the animation open in the Animation panel
 // (by hand with I, or after each change with Auto Keying).
 #include "hw_editor.h"
+#include "hw_paint_undo.h"
 #include "hw_editor_util.h"
 #include "hw_bones.h"
 
@@ -391,7 +392,7 @@ namespace {
 
 void HewnEditorPlugin::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_pose_tracks_restore", "animation", "states"), &HewnEditorPlugin::_pose_tracks_restore);
-	ClassDB::bind_method(D_METHOD("_tp_undo_apply", "id", "after"), &HewnEditorPlugin::_tp_undo_apply);
+	ClassDB::bind_method(D_METHOD("_tp_undo_apply", "step", "after"), &HewnEditorPlugin::_tp_undo_apply);
 	ClassDB::bind_method(D_METHOD("_rig_restore", "skeleton", "snapshot"), &HewnEditorPlugin::_rig_restore);
 	ClassDB::bind_method(D_METHOD("_rig_mesh_set", "mesh", "state"), &HewnEditorPlugin::_rig_mesh_set);
 	ClassDB::bind_method(D_METHOD("_wp_view"), &HewnEditorPlugin::_wp_view);
