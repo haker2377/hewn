@@ -169,6 +169,8 @@ void HewnEditorPlugin::_notification(int p_what) {
 		}
 		if (tpaint) {
 			exit_tpaint(false);
+		} else {
+			tp_save_all();
 		}
 		if (pose) {
 			exit_pose(false);

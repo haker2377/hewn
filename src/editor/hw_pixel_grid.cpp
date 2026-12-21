@@ -82,9 +82,9 @@ void fragment() {
 			Ref<ShaderMaterial> mat;
 			mat.instantiate();
 			mat->set_shader(shader);
-			if (i < (int)tp_surf.size() && tp_surf[i].target >= 0) {
+			Ref<BaseMaterial3D> bm = mi->get_active_material(i);
+			if (bm.is_valid() && i < (int)tp_surf.size() && tp_surf[i].target >= 0) {
 				const HwPaintTexture &t = tp_tex[tp_surf[i].target];
-				Ref<BaseMaterial3D> bm = t.material;
 				const Vector3 scale = second ? bm->get_uv2_scale() : bm->get_uv1_scale();
 				const Vector3 offset = second ? bm->get_uv2_offset() : bm->get_uv1_offset();
 				mat->set_shader_parameter("uv2_layer", second);

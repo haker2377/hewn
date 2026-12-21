@@ -3,6 +3,7 @@
 // turned) at random and blended into the next (no straight rows of the same picture), and / or darkened and
 // lightened by a big soft noise. It keeps its source: the Material tab edits the standard material, this one follows.
 #include "hw_editor.h"
+#include "hw_generated_files.h"
 #include "../hw_noise.h"
 
 #include <godot_cpp/classes/dir_access.hpp>
@@ -181,24 +182,24 @@ vec3 hw_normal(sampler2D tex, vec2 uv, vec2 dx, vec2 dy) {
 
 Ref<Shader> shader_for(int f) {
 	const String dir = "res://materials";
-	const String path = dir + vformat("/hewn_tiling_%d.gdshader", f);
 	const String code = shader_code(f);
 	if (!DirAccess::dir_exists_absolute(dir)) {
 		DirAccess::make_dir_recursive_absolute(dir);
 	}
-	// (written again when the code here changed; one file per kind, shared by every such material)
+	const String path = hw_editor::generated_path(dir + vformat("/hewn_tiling_%d.gdshader", f), [&](const String &p) {
+		return FileAccess::get_file_as_string(p) == code;
+	});
 	Ref<Shader> sh = FileAccess::file_exists(path) ? Ref<Shader>(ResourceLoader::get_singleton()->load(path)) : Ref<Shader>();
-	if (sh.is_null() || sh->get_code() != code) {
-		Ref<FileAccess> fa = FileAccess::open(path, FileAccess::WRITE);
-		if (fa.is_valid()) {
-			fa->store_string(code);
-			fa->close();
-		}
-		if (sh.is_null()) {
-			sh.instantiate();
-			sh->set_path(path);
-		}
+	if (sh.is_null()) {
+		sh.instantiate();
 		sh->set_code(code);
+		if (!FileAccess::file_exists(path)) {
+			Ref<FileAccess> fa = FileAccess::open(path, FileAccess::WRITE);
+			if (fa.is_valid() && fa->store_string(code)) {
+				fa->close();
+				sh->set_path(path);
+			}
+		}
 	}
 	return sh;
 }

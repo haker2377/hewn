@@ -2,6 +2,7 @@
 // the texture of the selected faces with the settings of its material, changed right there (undoable,
 // saved with the material file), the UV shortcuts and the settings new materials get.
 #include "hw_editor.h"
+#include "hw_generated_files.h"
 #include "hw_editor_util.h"
 #include "hw_textures.h"
 
@@ -437,13 +438,18 @@ void HewnDock::_on_tiling(bool p_on, int p_bit) {
 		Ref<ShaderMaterial> sm;
 		String path;
 		if (src->get_path().begins_with("res://") && !src->get_path().contains("::")) {
-			path = src->get_path().get_basename() + "_variation.tres";
-			if (ResourceLoader::get_singleton()->exists(path)) {
-				const Ref<ShaderMaterial> old = ResourceLoader::get_singleton()->load(path);
-				if (old.is_valid() && hw_tiling_source(old) == src) {
-					sm = old;
+			path = hw_editor::generated_path(src->get_path().get_basename() + "_variation.tres", [&](const String &candidate) {
+				const String text = FileAccess::get_file_as_string(candidate);
+				if (!text.begins_with("[gd_resource type=\"ShaderMaterial\"") || !text.contains("metadata/hewn_tiling_source")) {
+					return false;
 				}
-			}
+				const Ref<ShaderMaterial> old = ResourceLoader::get_singleton()->load(candidate);
+				if (old.is_null() || hw_tiling_source(old) != src) {
+					return false;
+				}
+				sm = old;
+				return true;
+			});
 		}
 		if (sm.is_null()) {
 			sm.instantiate();

@@ -750,6 +750,79 @@ func _test_texture_fill(scene: Node) -> void:
 	await frames(5)
 
 
+func _test_shared_paint(scene: Node) -> void:
+	var base := EditorInterface.get_base_control()
+	var m := HewnMesh3D.new()
+	m.name = "SharedPaint%d" % Time.get_ticks_usec()
+	var prefix := m.name.to_snake_case() + "_"
+	scene.add_child(m)
+	m.owner = scene
+	m.shape = 1
+	var a := StandardMaterial3D.new()
+	m.apply_material(a, PackedInt32Array(range(m.get_face_count())))
+	await select_node(m)
+	await frames(3)
+	var face := visible_face(m)
+	var pos := sp(m, m.get_face_center(face))
+	base.find_child("InteractionMode", true, false).get_popup().id_pressed.emit(5)
+	await frames(3)
+	var width := base.find_child("TPWidth", true, false)
+	var height := base.find_child("TPHeight", true, false)
+	var original_size := Vector2(width.get_value(), height.get_value())
+	width.set_value(32)
+	height.set_value(32)
+	base.find_child("TPNew", true, false).pressed.emit()
+	await frames(5)
+	var path := a.albedo_texture.resource_path
+	var b := StandardMaterial3D.new()
+	b.albedo_texture = a.albedo_texture
+	b.uv1_offset = Vector3(0.5, 0, 0)
+	base.find_child("Tool40", true, false).pressed.emit()
+	var col: ColorPickerButton = base.find_child("TPColor", true, false)
+	var original_color := col.color
+	col.color = Color.RED
+	await click(pos)
+	m.apply_material(b, PackedInt32Array([face]))
+	await frames(4)
+	col.color = Color.BLUE
+	await click(pos)
+	await _tp_file(path, true)
+	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+	var colors := []
+	for y in 32:
+		for x in 32:
+			if img.get_pixel(x, y) != Color.WHITE:
+				colors.append(img.get_pixel(x, y))
+	check(colors.size() == 2 and colors.has(Color.RED) and colors.has(Color.BLUE), "shared PNG keeps both materials' strokes")
+	var saved := FileAccess.get_sha256(path)
+	await undo(m)
+	await _tp_file(path, true)
+	check(saved != FileAccess.get_sha256(path), "undo shared stroke")
+	var ur := EditorInterface.get_editor_undo_redo()
+	ur.get_history_undo_redo(ur.get_object_history_id(m)).redo()
+	await frames(3)
+	await _tp_file(path, true)
+	check(saved == FileAccess.get_sha256(path), "redo shared stroke")
+	base.find_child("Tool30", true, false).pressed.emit()
+	col.color = original_color
+	width.set_value(original_size.x)
+	height.set_value(original_size.y)
+	await key(KEY_TAB)
+	await undo(m)
+	await _tp_file(path, true)
+	await frames(3)
+	check(saved != FileAccess.get_sha256(path), "undo reloads a released texture after leaving paint mode")
+	EditorInterface.get_selection().clear()
+	scene.remove_child(m)
+	m.queue_free()
+	await frames(2)
+	for f in DirAccess.get_files_at("res://tests"):
+		if f.begins_with(prefix):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path("res://tests/" + f))
+	EditorInterface.get_resource_filesystem().scan()
+	await frames(5)
+
+
 func _test_paint_materials(scene: Node) -> void:
 	var base := EditorInterface.get_base_control()
 	var m := HewnMesh3D.new()
@@ -6659,6 +6732,7 @@ func _run() -> void:
 		check(r35_whole_ok and r35_whole >= 6, "pencil on an edge, Split vertices off: the whole of both vertices (%d corners)" % r35_whole)
 		await key(KEY_TAB)
 	# the blend material: the shader (v2: by height) in the materials' folder, layer 2 by G
+	var r35_existing := DirAccess.get_files_at("res://materials") if DirAccess.dir_exists_absolute("res://materials") else PackedStringArray()
 	var r35_btn: Button = null
 	for r35_x in EditorInterface.get_base_control().find_children("*", "Button", true, false):
 		if r35_x.text == "Blend Material..." or r35_x.text == "Материал смешивания...":
@@ -6725,9 +6799,11 @@ func _run() -> void:
 					r76_ao.button_pressed = false
 				r35_m.material_override = null
 				for r74_file in [r74_path, r74_path + ".uid"]:
-					DirAccess.remove_absolute(r74_file)
+					if not r35_existing.has(r74_file.get_file()):
+						DirAccess.remove_absolute(r74_file)
 			for r35_file in ["res://materials/hewn_blend_2_pbr_normal.gdshader", "res://materials/hewn_blend_2_pbr_normal.gdshader.uid"]:
-				DirAccess.remove_absolute(r35_file)  # (the test's own)
+				if not r35_existing.has(r35_file.get_file()):
+					DirAccess.remove_absolute(r35_file)
 			DirAccess.remove_absolute("res://materials")  # (empty again)
 	r35_m.visible = false
 	# ---- r35: Vertex Paint on a dense mesh (32k vertices): the mouse moving over it stays fast (the visibility
@@ -8516,6 +8592,7 @@ func _run() -> void:
 	r78_mat.albedo_texture = ImageTexture.create_from_image(Image.create_empty(8, 8, false, Image.FORMAT_RGBA8))
 	r49_m.materials = [r78_mat]
 	await frames(3)
+	var r78_existing := DirAccess.get_files_at("res://materials") if DirAccess.dir_exists_absolute("res://materials") else PackedStringArray()
 	var r78_hex: CheckBox = null
 	for r78_cb in EditorInterface.get_base_control().find_children("*", "CheckBox", true, false):
 		if r78_cb.text == "Hexagons":
@@ -8532,7 +8609,7 @@ func _run() -> void:
 	await undo(r49_m)
 	check(r49_m.materials[0] == r78_mat, "undo: the standard material again")
 	for r78_f in DirAccess.get_files_at("res://materials"):
-		if r78_f.begins_with("hewn_tiling_"):
+		if r78_f.begins_with("hewn_tiling_") and not r78_existing.has(r78_f):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path("res://materials/" + r78_f))
 	r49_m.materials = []
 	await key(KEY_TAB)
@@ -8554,6 +8631,7 @@ func _run() -> void:
 		toaster.hide()
 	await _r88(scene)
 	await _test_paint_materials(scene)
+	await _test_shared_paint(scene)
 	await _test_texture_fill(scene)
 	await _r89(scene)
 	await select_node(r49_m)

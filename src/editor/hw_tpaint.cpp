@@ -6,6 +6,8 @@
 // change the size and the strength. A stroke is one undo step (the 64x64 tiles it changed); the files are written
 // when the scene is saved and when the mode is left.
 #include "hw_editor.h"
+#include "hw_generated_files.h"
+#include "hw_checked_write.h"
 #include "hw_paint_undo.h"
 #include "hw_textures.h"
 #include "hw_bvh.h"
@@ -204,25 +206,18 @@ String new_picture_path(Node *p_node, const String &p_what) {
 		dir += "/";
 	}
 	const String base = String(p_node->get_name()).to_snake_case().validate_filename() + "_" + p_what;
-	String path = dir + base + ".png";
-	for (int i = 2; FileAccess::file_exists(path) && i < 10000; i++) {
-		path = dir + base + vformat("_%d", i) + ".png";
-	}
-	return path;
+	return unused_path(dir + base + ".png");
 }
 
-bool save_picture(const Ref<Image> &p_img, const String &p_path) {
-	const String g = ProjectSettings::get_singleton()->globalize_path(p_path);
-	const String e = p_path.get_extension().to_lower();
-	Error err;
-	if (e == "jpg" || e == "jpeg") {
-		err = p_img->save_jpg(g, 0.92f);
-	} else if (e == "webp") {
-		err = p_img->save_webp(g, false);
-	} else {
-		err = p_img->save_png(g);
+// Leave the original intact until its replacement has been written and verified.
+bool save_picture(const Ref<Image> &img, const String &path, const String &expected = String(), String *new_hash = nullptr) {
+	const String ext = path.get_extension().to_lower();
+	const PackedByteArray bytes = (ext == "jpg" || ext == "jpeg") ? img->save_jpg_to_buffer(0.92f)
+			: ext == "webp" ? img->save_webp_to_buffer(false) : img->save_png_to_buffer();
+	if (bytes.is_empty()) {
+		return false;
 	}
-	return err == OK;
+	return hw_editor::write_checked(path, bytes, expected, new_hash);
 }
 
 // Source pixels keep the exact PNG colors even when the imported texture uses lossy compression.
@@ -345,11 +340,9 @@ void HewnEditorPlugin::exit_tpaint(bool p_reselect) {
 		EditorInterface::get_singleton()->get_resource_filesystem()->reimport_files(shown);
 	}
 	for (HwPaintTexture &t : tp_tex) {
-		t.px.clear();
-		t.orig.clear();
-		t.px.shrink_to_fit();
-		t.orig.shrink_to_fit();
-		t.w = t.h = 0; // (loaded again from its file when painted again)
+		if (!t.unsaved) {
+			t.release();
+		}
 	}
 	EditorFileSystem *fs = EditorInterface::get_singleton()->get_resource_filesystem();
 	const Callable re = callable_mp(this, &HewnEditorPlugin::_tp_reimported);
@@ -687,27 +680,31 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 			tp_surf.push_back(std::move(ps));
 			continue;
 		}
-		// its picture: one entry per material and property (loaded again when the material holds another one now)
-		int ti = -1;
-		for (int i = 0; i < (int)tp_tex.size(); i++) {
-			if (tp_tex[i].material == bm && tp_tex[i].prop == prop && tp_tex[i].texture == tex) {
-				ti = i;
+		// One pixel buffer per file, including when multiple materials or slots share it.
+		const String path = tex->get_path();
+		const bool writable = writable_picture(path);
+		int ti = 0;
+		for (; ti < (int)tp_tex.size(); ++ti) {
+			if (tp_tex[ti].texture == tex || (writable && tp_tex[ti].path == path)) {
+				break;
 			}
 		}
-		if (ti < 0) {
-			tp_tex.push_back(HwPaintTexture());
-			ti = (int)tp_tex.size() - 1;
-			tp_tex[ti].material = bm;
-			tp_tex[ti].prop = prop;
+		if (ti == (int)tp_tex.size()) {
+			tp_tex.emplace_back();
 		}
 		HwPaintTexture &t = tp_tex[ti];
-		if (t.texture != tex || t.px.empty()) {
-			if (t.unsaved) {
-				_tp_save(ti);
+		t.texture = tex;
+		t.detail = into == 1;
+		if (t.unsaved) {
+			t.dirty = true;
+		}
+		if (t.px.empty()) {
+			t.path = path;
+			const String hash = writable && FileAccess::file_exists(path) ? FileAccess::get_sha256(path) : String();
+			if (hash != t.source_hash) {
+				++t.generation;
+				t.source_hash = hash;
 			}
-			t.texture = tex;
-			t.path = tex->get_path();
-			t.dirty = t.unsaved = false;
 			if (!read_picture(t)) {
 				t.px.clear();
 				tp_surf.push_back(std::move(ps));
@@ -742,12 +739,11 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 	// A replacement keeps its own undo entry. Saved pictures no longer on the mesh can release their CPU copies.
 	for (int i = 0; i < (int)tp_tex.size(); i++) {
 		HwPaintTexture &t = tp_tex[i];
-		if (t.prop != prop || t.px.empty() || t.unsaved || t.dirty) {
+		if (t.unsaved || t.dirty) {
 			continue;
 		}
 		if (std::none_of(tp_surf.begin(), tp_surf.end(), [i](const HwPaintSurface &ps) { return ps.target == i; })) {
-			std::vector<uint8_t>().swap(t.px);
-			std::vector<uint8_t>().swap(t.orig);
+			t.release();
 		}
 	}
 	return any_target && (!p_new || created);
@@ -1155,7 +1151,7 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 					float bc[4] = { base[0] / 255.0f, base[1] / 255.0f, base[2] / 255.0f, base[3] / 255.0f };
 					float out[4];
 					if (tp_tool == 1) {
-						const bool detail = tx.prop == "detail_albedo";
+						const bool detail = tx.detail;
 						if (detail) {
 							out[0] = bc[0];
 							out[1] = bc[1];
@@ -1291,6 +1287,7 @@ void HewnEditorPlugin::_tp_stroke_end() {
 		if (u.is_null()) {
 			u.instantiate();
 			u->tex = tl.tex;
+			u->generation = t.generation;
 			u->width = t.w;
 			u->height = t.h;
 		}
@@ -1316,8 +1313,12 @@ void HewnEditorPlugin::_tp_undo_apply(const Ref<HewnPaintUndo> &p_step, bool p_a
 		return;
 	}
 	HwPaintTexture &t = tp_tex[p_step->tex];
+	if (p_step->generation != t.generation || (t.px.empty() && (t.source_hash.is_empty() || !FileAccess::file_exists(t.path) || FileAccess::get_sha256(t.path) != t.source_hash))) {
+		toast(T("Texture changed on disk. Cannot apply this stroke."), true);
+		return;
+	}
 	if (t.px.empty()) {
-		// (out of the mode: the picture loaded again from its texture)
+		t.texture = ResourceLoader::get_singleton()->load(t.path, "Texture2D");
 		if (!read_picture(t)) {
 			return;
 		}
@@ -1720,10 +1721,31 @@ bool HewnEditorPlugin::_tp_save(int p_tex) {
 	if (!writable_picture(t.path)) {
 		return false;
 	}
-	if (!save_picture(make_image(t.px, t.w, t.h), t.path)) {
+	const Ref<Image> img = make_image(t.px, t.w, t.h);
+	String saved_hash;
+	if (t.source_hash.is_empty() || !save_picture(img, t.path, t.source_hash, &saved_hash)) {
+		const bool conflict = t.source_hash.is_empty() || !FileAccess::file_exists(t.path) || FileAccess::get_sha256(t.path) != t.source_hash;
+		if (conflict || !tpaint) {
+			const String name = t.path.get_file().get_basename() + "_recovered.png";
+			String copy = unused_path(t.path.get_base_dir().path_join(name));
+			if (!save_picture(img, copy)) {
+				copy = unused_path(String("user://").path_join(name));
+				if (!save_picture(img, copy)) {
+					copy = String();
+				}
+			}
+			if (!copy.is_empty()) {
+				const String message = vformat(T("Could not replace %s. Painted copy saved to %s"), t.path, ProjectSettings::get_singleton()->globalize_path(copy));
+				toast(message, true);
+				UtilityFunctions::push_warning(message);
+				t.unsaved = false;
+				return false;
+			}
+		}
 		toast(vformat(T("Texture Paint: could not write %s"), t.path), true);
 		return false;
 	}
+	t.source_hash = saved_hash;
 	t.unsaved = false;
 	PackedStringArray files;
 	files.push_back(t.path);
@@ -1735,6 +1757,9 @@ bool HewnEditorPlugin::_tp_save(int p_tex) {
 void HewnEditorPlugin::tp_save_all() {
 	for (int i = 0; i < (int)tp_tex.size(); i++) {
 		_tp_save(i);
+		if (!tpaint && tp_surf.empty() && !tp_tex[i].unsaved) {
+			tp_tex[i].release();
+		}
 	}
 }
 

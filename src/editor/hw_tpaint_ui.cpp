@@ -464,7 +464,7 @@ void HewnEditorPlugin::tp_menu(int p_id) {
 				for (int i = 0; i < tx * ty; i++) {
 					_tp_tile(ps.target, i);
 				}
-				const bool detail = t.prop == "detail_albedo";
+				const bool detail = t.detail;
 				for (size_t i = 0; i < t.px.size(); i += 4) {
 					if (p_id == 1) {
 						t.px[i] = (uint8_t)CLAMP((int)std::lround(col.r * 255.0f), 0, 255);

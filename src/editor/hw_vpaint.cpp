@@ -5,6 +5,7 @@
 #include "../hw_cutter.h"
 #include "../hw_windows.h"
 #include "hw_editor.h"
+#include "hw_generated_files.h"
 #include "../hw_unwrap.h"
 #include "../hw_noise.h"
 #include "hw_editor_util.h"
@@ -3957,16 +3958,15 @@ void HewnEditorPlugin::_make_blend_material() {
 	String fname = "hewn_blend_" + itos(count);
 	fname += String(pbr ? "_pbr" : "") + (nmap ? "_normal" : "") + (emis ? "_emission" : "") + (nearest ? "_nearest" : "") + (scroll ? "_scroll" : "") +
 			(noise ? "_noise" : "") + (lift ? "_lift" : "") + (ao ? "_ao" : "");
-	const String path = mdir.path_join(fname + ".gdshader");
+	const String marker = "// Hewn blend material v5";
+	const String path = hw_editor::generated_path(mdir.path_join(fname + ".gdshader"), [&](const String &candidate) {
+		return FileAccess::get_file_as_string(candidate).begins_with(marker + String(":"));
+	});
 	Ref<Shader> sh;
-	if (ResourceLoader::get_singleton()->exists(path)) {
+	if (FileAccess::file_exists(path)) {
 		sh = ResourceLoader::get_singleton()->load(path);
 	}
-	const String marker = "// Hewn blend material v5";
-	if (sh.is_null() || !sh->get_code().begins_with(marker)) {
-		// (made by Hewn: an older one is written again)
-		// Height-based splatting: each texture's height plus its amount; only the textures near the highest of
-		// these show, so where the amounts meet the higher parts (stones, bricks) win and the border follows them.
+	if (sh.is_null()) {
 		String code = marker + String(": a base and ") + itos(count) + " layer(s), each shown by a component of a painted channel\n";
 		code += "shader_type spatial;\n";
 		code += "uniform int source : hint_enum(\"CUSTOM0\", \"CUSTOM1\", \"CUSTOM2\", \"CUSTOM3\", \"COLOR\") = 0;\n";
@@ -4134,14 +4134,12 @@ void HewnEditorPlugin::_make_blend_material() {
 		}
 		code += "}\n";
 		code = code.replace("filter_linear_mipmap", filt);
-		if (sh.is_null()) {
-			sh.instantiate();
-		}
+		sh.instantiate();
 		sh->set_code(code);
 		if (!DirAccess::dir_exists_absolute(mdir)) {
 			DirAccess::make_dir_recursive_absolute(mdir);
 		}
-		if (ResourceSaver::get_singleton()->save(sh, path) == OK) {
+		if (!FileAccess::file_exists(path) && ResourceSaver::get_singleton()->save(sh, path) == OK) {
 			sh = ResourceLoader::get_singleton()->load(path);
 		}
 	}

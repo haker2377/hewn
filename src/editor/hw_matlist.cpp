@@ -4,6 +4,7 @@
 #include "hw_textures.h"
 
 #include "hw_editor.h"
+#include "hw_generated_files.h"
 #include "hw_editor_util.h"
 
 #include <godot_cpp/classes/base_material3d.hpp>
@@ -548,13 +549,15 @@ void HewnTextureBrowser::make_scrolling(const String &p_image) {
 		return;
 	}
 	const String mdir = material_dir();
-	const String path = mdir.path_join("hewn_scroll.gdshader");
 	const String marker = "// Hewn scrolling material v1";
+	const String path = hw_editor::generated_path(mdir.path_join("hewn_scroll.gdshader"), [&](const String &candidate) {
+		return FileAccess::get_file_as_string(candidate).begins_with(marker + String(":"));
+	});
 	Ref<Shader> sh;
-	if (ResourceLoader::get_singleton()->exists(path)) {
+	if (FileAccess::file_exists(path)) {
 		sh = ResourceLoader::get_singleton()->load(path);
 	}
-	if (sh.is_null() || !sh->get_code().begins_with(marker)) {
+	if (sh.is_null()) {
 		String code = marker + String(": the image moving across the faces\n");
 		code += "shader_type spatial;\n";
 		code += "uniform sampler2D albedo_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;\n";
@@ -574,14 +577,12 @@ void HewnTextureBrowser::make_scrolling(const String &p_image) {
 		code += "\tALBEDO = t.rgb;\n\tROUGHNESS = roughness;\n\tMETALLIC = metallic;\n";
 		code += "\tif (normal_strength != 0.0) {\n\t\tNORMAL_MAP = texture(normal_map, uv).rgb;\n\t\tNORMAL_MAP_DEPTH = normal_strength;\n\t}\n";
 		code += "}\n";
-		if (sh.is_null()) {
-			sh.instantiate();
-		}
+		sh.instantiate();
 		sh->set_code(code);
 		if (!DirAccess::dir_exists_absolute(mdir)) {
 			DirAccess::make_dir_recursive_absolute(mdir);
 		}
-		if (ResourceSaver::get_singleton()->save(sh, path) == OK) {
+		if (!FileAccess::file_exists(path) && ResourceSaver::get_singleton()->save(sh, path) == OK) {
 			sh = ResourceLoader::get_singleton()->load(path);
 		}
 	}
@@ -590,7 +591,7 @@ void HewnTextureBrowser::make_scrolling(const String &p_image) {
 	mat->set_shader(sh);
 	mat->set_shader_parameter("albedo_texture", tex);
 	mat->set_meta("hw_scrolling", true);
-	const String mpath = mdir.path_join(p_image.get_file().get_basename() + "_scroll.tres");
+	const String mpath = hw_editor::unused_path(mdir.path_join(p_image.get_file().get_basename() + "_scroll.tres"));
 	if (ResourceSaver::get_singleton()->save(mat, mpath) == OK) {
 		mat = ResourceLoader::get_singleton()->load(mpath);
 	}

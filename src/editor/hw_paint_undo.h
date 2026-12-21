@@ -16,6 +16,7 @@ class HewnPaintUndo : public RefCounted {
 
 public:
 	int tex = 0, width = 0, height = 0;
+	uint64_t generation = 0;
 	struct Tile {
 		int index;
 		int64_t offset;

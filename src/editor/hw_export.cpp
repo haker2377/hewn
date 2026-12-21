@@ -1,6 +1,7 @@
 // Hewn is an editor tool: exported games do not need it. While a project is exported every scene's Hewn nodes
 // become plain Godot nodes (meshes, collision, groups and metadata), and Hewn's own files stay out of the export.
 #include "hw_editor.h"
+#include "hw_checked_write.h"
 
 #include "../hw_level_bake.h"
 
@@ -59,24 +60,35 @@ Node *HewnExportPlugin::_customize_scene(Node *p_scene, const String &p_path) {
 	return changed ? out : nullptr;
 }
 
-// The list of extensions the game loads, without Hewn's (its file is not exported): written so on disk while the
-// export runs, put back when it ends (Godot also writes it again on its own when it scans the project).
+// The editor rebuilds this cache on a scan. Keep a complete, readable version on disk
+// even if the export is interrupted between the two callbacks.
+namespace {
+String filter_list(const String &original, String &hewn) {
+	String keep;
+	for (const String &line : original.split(String::chr(10), false)) {
+		String &out = line.strip_edges().begins_with("res://addons/hewn/") ? hewn : keep;
+		out += line + String::chr(10);
+	}
+	return keep;
+}
+} // namespace
+
 void HewnExportPlugin::_export_begin(const PackedStringArray &p_features, bool p_is_debug, const String &p_path, uint32_t p_flags) {
 	const String list = "res://.godot/extension_list.cfg";
 	saved_list = String();
 	if (!FileAccess::file_exists(list)) {
 		return;
 	}
-	saved_list = FileAccess::get_file_as_string(list);
-	String keep;
-	for (const String &line : saved_list.split(String::chr(10), false)) {
-		if (!line.strip_edges().begins_with("res://addons/hewn/")) {
-			keep += line + String::chr(10);
+	const String hash = FileAccess::get_sha256(list);
+	const String original = FileAccess::get_file_as_string(list);
+	String hewn;
+	const String keep = filter_list(original, hewn);
+	if (!hewn.is_empty() && !hash.is_empty()) {
+		if (hw_editor::write_checked(list, keep.to_utf8_buffer(), hash)) {
+			saved_list = original;
+		} else {
+			ERR_PRINT("Hewn: could not filter the extension list for export.");
 		}
-	}
-	Ref<FileAccess> f = FileAccess::open(list, FileAccess::WRITE);
-	if (f.is_valid()) {
-		f->store_string(keep);
 	}
 }
 
@@ -84,9 +96,17 @@ void HewnExportPlugin::_export_end() {
 	if (saved_list.is_empty()) {
 		return;
 	}
-	Ref<FileAccess> f = FileAccess::open("res://.godot/extension_list.cfg", FileAccess::WRITE);
-	if (f.is_valid()) {
-		f->store_string(saved_list);
+	const String list = "res://.godot/extension_list.cfg";
+	const String hash = FileAccess::get_sha256(list);
+	const String current = FileAccess::get_file_as_string(list);
+	String hewn;
+	const String keep = filter_list(saved_list, hewn);
+	// A scan or another plugin may have changed the other extensions while exporting.
+	if (current != keep) {
+		saved_list = current.contains("res://addons/hewn/") ? current : current.strip_edges() + "\n" + hewn;
+	}
+	if (current != saved_list && !hw_editor::write_checked(list, saved_list.to_utf8_buffer(), hash)) {
+		ERR_PRINT("Hewn: could not restore the extension list. Rescan the project.");
 	}
 	saved_list = String();
 }

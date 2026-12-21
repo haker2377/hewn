@@ -2745,6 +2745,8 @@ RU = {
     'Texture Paint': 'Рисование текстур',
     'Texture Paint: select a mesh': 'Рисование текстур: выделите меш',
     "Texture Paint: this mesh has no UV2 (Godot's Mesh menu: Unwrap UV2 for Lightmap/AO)": 'Рисование текстур: у этого меша нет UV2 (меню Mesh в Godot: Unwrap UV2 for Lightmap/AO)',
+    'Texture changed on disk. Cannot apply this stroke.': 'Текстура изменилась на диске. Применить мазок невозможно.',
+    'Could not replace %s. Painted copy saved to %s': 'Не удалось заменить %s. Копия с мазками сохранена в %s',
     'Texture Paint: could not write %s': 'Рисование текстур: не удалось записать %s',
     'Texture Paint: new pictures ': 'Рисование текстур: новые картинки ',
     'Texture Paint: nothing to paint on this mesh (no UVs, or a shader material)': 'Рисование текстур: на этом меше нечего рисовать (нет UV или шейдерный материал)',

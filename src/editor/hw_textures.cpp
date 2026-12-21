@@ -4,6 +4,7 @@
 #include "hw_textures.h"
 
 #include "hw_editor.h"
+#include "hw_generated_files.h"
 #include "hw_editor_util.h"
 
 #include <godot_cpp/core/class_db.hpp>
@@ -918,10 +919,7 @@ Ref<Material> HewnTextureBrowser::material_for_image(const String &p_image) {
 	m->set_meta(META_IMAGE, p_image);
 	_apply_density(m);
 	DirAccess::make_dir_recursive_absolute(mdir);
-	String file = join_path(mdir, p_image.get_file().get_basename() + ".tres");
-	for (int k = 2; FileAccess::file_exists(file) && k < 1000; k++) {
-		file = join_path(mdir, p_image.get_file().get_basename() + "_" + String::num_int64(k) + ".tres");
-	}
+	const String file = hw_editor::unused_path(join_path(mdir, p_image.get_file().get_basename() + ".tres"));
 	if (ResourceSaver::get_singleton()->save(m, file) != OK) {
 		return m; // (unsaved: lives in the scene)
 	}
@@ -1211,10 +1209,7 @@ void HewnTextureBrowser::_on_new_confirmed() {
 			}
 		}
 	}
-	String file = join_path(dir, name + ".png");
-	for (int k = 2; FileAccess::file_exists(file) && k < 1000; k++) {
-		file = join_path(dir, name + "_" + String::num_int64(k) + ".png");
-	}
+	const String file = hw_editor::unused_path(join_path(dir, name + ".png"));
 	if (img->save_png(file) != OK) {
 		set_status(vformat(T("Could not save %s"), file));
 		return;

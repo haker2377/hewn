@@ -434,7 +434,7 @@ public:
 
 class HewnExportPlugin : public EditorExportPlugin {
 	GDCLASS(HewnExportPlugin, EditorExportPlugin)
-	String saved_list; // (the extension list while an export runs)
+	String saved_list;
 
 protected:
 	static void _bind_methods();
@@ -1128,14 +1128,23 @@ bool hw_obj_has_picture(Node *p_node);
 // (hw_tpaint.cpp) a texture painted in Texture Paint mode: the material's own (a file), its pixels kept here
 // (RGBA8) and shown through its texture's RID while painting
 struct HwPaintTexture {
-	Ref<BaseMaterial3D> material;
-	String prop; // albedo_texture / detail_albedo
+	String source_hash; // The on-disk revision from which edits started.
+	uint64_t generation = 0; // Older undo tiles cannot be applied to an externally replaced file.
+	bool detail = false;
 	Ref<Texture2D> texture; // (the file's texture: its RID shows the painting)
 	String path;
 	int w = 0, h = 0;
 	std::vector<uint8_t> px, orig; // now, as it was loaded
 	bool dirty = false; // (to be shown again)
 	bool unsaved = false; // (to be written to its file)
+
+	void release() {
+		texture.unref();
+		std::vector<uint8_t>().swap(px);
+		std::vector<uint8_t>().swap(orig);
+		w = h = 0;
+		dirty = false;
+	}
 };
 // a surface of the painted mesh: its triangles in the world, their texels, this view's clip coordinates
 struct HwPaintSurface {
