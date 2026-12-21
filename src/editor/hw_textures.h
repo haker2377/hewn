@@ -82,7 +82,8 @@ class HewnTextureBrowser : public EditorDock {
 	};
 	std::vector<MatInfo> mat_index;
 	bool mat_index_dirty = true;
-	void _build_mat_index();
+	static bool _material_type(const String &p_path);
+	void _build_mat_index(bool p_details = false);
 	int _uses_of(const String &p_image);
 	AcceptDialog *matlist_dialog = nullptr;
 	Tree *matlist_tree = nullptr;

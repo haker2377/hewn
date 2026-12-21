@@ -295,12 +295,14 @@ inline float left_gutter() {
 // over the viewport's top then (set by the plugin as it places that row).
 // The empty background of a row of blocks (the header's, its second row): room under the blocks for their 1 px
 // shadow, as the row clips what goes out of it.
+inline float shadow_margin() {
+	return std::round(2.0f * EditorInterface::get_singleton()->get_editor_scale());
+}
+
 inline Ref<StyleBoxEmpty> shadow_room() {
-	static Ref<StyleBoxEmpty> sb;
-	if (sb.is_null()) {
-		sb.instantiate();
-		sb->set_content_margin(SIDE_BOTTOM, std::round(2.0f * EditorInterface::get_singleton()->get_editor_scale()));
-	}
+	Ref<StyleBoxEmpty> sb;
+	sb.instantiate();
+	sb->set_content_margin(SIDE_BOTTOM, shadow_margin());
 	return sb;
 }
 

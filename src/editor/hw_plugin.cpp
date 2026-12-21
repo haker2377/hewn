@@ -1028,7 +1028,7 @@ void HewnEditorPlugin::_layout_toolbar() {
 	}
 	const bool folded = content.x < 1.0f;
 	// (and room under it for the blocks' shadow: the row clips what goes out of it)
-	const float shadow = hw_editor::shadow_room()->get_content_margin(SIDE_BOTTOM);
+	const float shadow = hw_editor::shadow_margin();
 	const Vector2 size(MIN(content.x, MAX(folded ? 0.0f : 40.0f, avail)), hh + shadow);
 	if (bar->get_global_position() != pos) {
 		bar->set_global_position(pos);

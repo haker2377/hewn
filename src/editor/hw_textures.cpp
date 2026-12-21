@@ -7,8 +7,6 @@
 #include "hw_editor_util.h"
 
 #include <godot_cpp/core/class_db.hpp>
-#include <godot_cpp/templates/pair.hpp>
-#include <godot_cpp/templates/hash_map.hpp>
 #include <godot_cpp/classes/texture_rect.hpp>
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/viewport.hpp>
@@ -76,40 +74,42 @@ void HewnTextureBrowser::_bind_methods() {
 }
 
 // A material of the project's own (not one Hewn made for an image: that image stands for it).
-bool HewnTextureBrowser::is_material_file(const String &p_path) {
+// ResourceLoader::exists accepts unrelated resources even with a Material type hint.
+// Check the root type without instantiating scripts or loading their dependencies.
+bool HewnTextureBrowser::_material_type(const String &p_path) {
 	const String e = p_path.get_extension().to_lower();
 	if (e != "tres" && e != "res" && e != "material") {
 		return false;
 	}
-	if (p_path.get_file() == "_default_material.tres") {
+	EditorFileSystem *fs = EditorInterface::get_singleton()->get_resource_filesystem();
+	String type;
+	if (fs && !fs->is_scanning()) {
+		type = fs->get_file_type(p_path);
+	}
+	// A newly saved text material may not be indexed yet. Binary files wait for filesystem_changed.
+	if (type.is_empty() && e == "tres") {
+		Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::READ);
+		if (file.is_null()) {
+			return false;
+		}
+		const String header = file->get_line().strip_edges();
+		if (!header.begins_with("[gd_resource ")) {
+			return false;
+		}
+		type = header.get_slice(" type=\"", 1).get_slice("\"", 0);
+	}
+	return !type.is_empty() && ClassDB::is_parent_class(type, "Material");
+}
+
+bool HewnTextureBrowser::is_material_file(const String &p_path) {
+	if (p_path.get_file() == "_default_material.tres" || !_material_type(p_path)) {
 		return false;
 	}
-	// (asked for every file of a folder, every frame the view scrolls: kept by the file's time; a text material read as
-	// text, not loaded - loading it would load its textures too)
-	static HashMap<String, Pair<uint64_t, bool>> *known_p = memnew((HashMap<String, Pair<uint64_t, bool>>)); // (never freed: nothing of the engine's after it at exit)
-	HashMap<String, Pair<uint64_t, bool>> &known = *known_p;
-	const uint64_t mt = FileAccess::get_modified_time(p_path);
-	if (const Pair<uint64_t, bool> *k = known.getptr(p_path)) {
-		if (k->first == mt) {
-			return k->second;
-		}
+	if (p_path.get_extension().to_lower() == "tres") {
+		return !FileAccess::get_file_as_string(p_path).contains(String("metadata/") + META_IMAGE);
 	}
-	bool yes = false;
-	if (e == "tres") {
-		const String txt = FileAccess::get_file_as_string(p_path);
-		const int at = txt.find("type=\"");
-		const int end = at >= 0 ? txt.find("\"", at + 6) : -1;
-		const String type = end > at ? txt.substr(at + 6, end - at - 6) : String();
-		yes = !type.is_empty() && ClassDB::is_parent_class(type, "Material") && !txt.contains(String("metadata/") + META_IMAGE);
-	} else {
-		ResourceLoader *rl = ResourceLoader::get_singleton();
-		if (rl->exists(p_path, "Material")) {
-			const Ref<Material> m = rl->load(p_path);
-			yes = m.is_valid() && !m->has_meta(META_IMAGE);
-		}
-	}
-	known[p_path] = Pair<uint64_t, bool>(mt, yes);
-	return yes;
+	const Ref<Material> m = ResourceLoader::get_singleton()->load(p_path);
+	return m.is_valid() && !m->has_meta(META_IMAGE);
 }
 
 bool HewnTextureBrowser::is_image(const String &p_path) {
@@ -303,7 +303,8 @@ void HewnTextureBrowser::setup(HewnEditorPlugin *p_plugin) {
 	}
 	hw_editor::localize(this);
 	_update_favorites();
-	_navigate(dir, true);
+	// Let the editor finish entering the tree before examining even confirmed binary materials.
+	callable_mp(this, &HewnTextureBrowser::_navigate).call_deferred(dir, true);
 }
 
 void HewnTextureBrowser::_notification(int p_what) {
@@ -449,7 +450,7 @@ void HewnTextureBrowser::_ask_thumbs() {
 	int asked = 0;
 	for (int i = first; i <= last; i++) {
 		const String f = list->get_item_metadata(i);
-		if (thumbs.has(f) || thumbs_asked.has(f) || (!is_image(f) && !is_material_file(f))) {
+		if (thumbs.has(f) || thumbs_asked.has(f) || DirAccess::dir_exists_absolute(f)) {
 			continue;
 		}
 		if (asked >= 24) {
@@ -861,7 +862,7 @@ Ref<Material> HewnTextureBrowser::material_for_image(const String &p_image) {
 	if (es.is_valid()) {
 		const Dictionary map = es->get_project_metadata("hewn", "image_materials", Dictionary());
 		const String mp = map.get(p_image, String());
-		if (!mp.is_empty() && FileAccess::file_exists(mp)) {
+		if (!mp.is_empty() && FileAccess::file_exists(mp) && _material_type(mp)) {
 			Ref<Material> m = rl->load(mp);
 			if (m.is_valid() && m->has_meta(META_IMAGE) && String(m->get_meta(META_IMAGE)) == p_image && !m->has_meta("hw_blend_material")) {
 				return m;
@@ -885,6 +886,9 @@ Ref<Material> HewnTextureBrowser::material_for_image(const String &p_image) {
 			}
 		}
 		for (const String &f : order) {
+			if (!_material_type(f)) {
+				continue;
+			}
 			Ref<Material> m = rl->load(f);
 			// (a blend material is never the one an image click gives: it shows several)
 			if (m.is_valid() && m->has_meta(META_IMAGE) && String(m->get_meta(META_IMAGE)) == p_image && !m->has_meta("hw_blend_material")) {
@@ -1005,7 +1009,7 @@ int HewnTextureBrowser::fix_material_mapping() {
 	int n = 0;
 	const String tpl = default_material_path();
 	for (const String &f : files) {
-		if (f == tpl || !rl->exists(f, "Material")) {
+		if (f == tpl || !_material_type(f)) {
 			continue;
 		}
 		Ref<Material> m = rl->load(f);
@@ -1127,7 +1131,7 @@ void HewnTextureBrowser::_on_density(double p_value) {
 	const PackedStringArray fs = DirAccess::get_files_at(mdir);
 	for (int64_t i = 0; i < fs.size(); i++) {
 		const String f = join_path(mdir, fs[i]);
-		if (f.get_extension() != "tres") {
+		if (f.get_extension() != "tres" || !_material_type(f)) {
 			continue;
 		}
 		Ref<Material> m = ResourceLoader::get_singleton()->load(f);

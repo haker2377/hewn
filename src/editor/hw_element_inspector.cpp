@@ -162,7 +162,7 @@ void HewnEditorPlugin::_ei_update(bool p_force) {
 		p_g->add_child(l);
 	};
 	// the defaults (the revert arrow): a new face's / edge's / vertex's values; none for positions
-	static const Dictionary defs = []() {
+	const Dictionary defs = []() {
 		Dictionary d;
 		d["vcolor"] = Color(1, 1, 1, 1);
 		d["vcrease"] = 0.0;

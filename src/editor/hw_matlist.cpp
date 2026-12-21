@@ -12,6 +12,7 @@
 #include <godot_cpp/classes/editor_resource_preview.hpp>
 #include <godot_cpp/classes/h_box_container.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/resource_uid.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/v_box_container.hpp>
@@ -83,7 +84,7 @@ String kind_of(const Ref<Material> &p_material, int p_images) {
 
 } // namespace
 
-void HewnTextureBrowser::_build_mat_index() {
+void HewnTextureBrowser::_build_mat_index(bool p_details) {
 	mat_index_dirty = false;
 	mat_index.clear();
 	std::vector<String> dirs = { "res://" };
@@ -108,17 +109,34 @@ void HewnTextureBrowser::_build_mat_index() {
 	ResourceLoader *rl = ResourceLoader::get_singleton();
 	const String tpl = default_material_path();
 	for (const String &f : files) {
-		if (f == tpl || !rl->exists(f, "Material")) {
-			continue;
-		}
-		Ref<Material> m = rl->load(f);
-		if (m.is_null()) {
+		if (f == tpl || !_material_type(f)) {
 			continue;
 		}
 		MatInfo mi;
 		mi.path = f;
-		mi.textures = images_of(m);
-		mi.kind = kind_of(m, (int)mi.textures.size());
+		if (p_details) {
+			const Ref<Material> m = rl->load(f);
+			if (m.is_null()) {
+				continue;
+			}
+			mi.textures = images_of(m);
+			mi.kind = kind_of(m, (int)mi.textures.size());
+		} else {
+			// Thumbnail counts at startup only need dependency paths.
+			const PackedStringArray deps = rl->get_dependencies(f);
+			for (int64_t i = 0; i < deps.size(); ++i) {
+				const String dep = deps[i];
+				String path = dep.get_slice("::", 0);
+				if (path.begins_with("uid://")) {
+					ResourceUID *uids = ResourceUID::get_singleton();
+					const int64_t id = uids->text_to_id(path);
+					path = uids->has_id(id) ? uids->get_id_path(id) : dep.get_slice("::", 2);
+				}
+				if (is_image(path) && !mi.textures.has(path)) {
+					mi.textures.push_back(path);
+				}
+			}
+		}
 		mat_index.push_back(mi);
 	}
 }
@@ -227,8 +245,8 @@ void HewnTextureBrowser::open_material_list(const String &p_texture) {
 	if (!matlist_dialog) {
 		_matlist_make();
 	}
-	if (mat_index_dirty) {
-		_build_mat_index();
+	if (mat_index_dirty || (!mat_index.empty() && mat_index.front().kind.is_empty())) {
+		_build_mat_index(true);
 	}
 	matlist_texture = p_texture;
 	matlist_only->set_visible(!p_texture.is_empty());
