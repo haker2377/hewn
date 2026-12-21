@@ -1203,7 +1203,7 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 }
 
 // The stroke from where it was to p_pos: dabs at the brush's spacing.
-void HewnEditorPlugin::_tp_stroke_to(const Vector2 &p_pos) {
+void HewnEditorPlugin::_tp_stroke_to(const Vector2 &p_pos, float p_pressure) {
 	const float spacing = dock && dock->tp_spacing ? MAX(1.0f, (float)dock->tp_spacing->get_value()) : 15.0f;
 	const float step = MAX(1.0f, tp_radius * spacing * 0.01f);
 	const Vector2 d = p_pos - tp_last;
@@ -1218,7 +1218,7 @@ void HewnEditorPlugin::_tp_stroke_to(const Vector2 &p_pos) {
 	while (len >= left) {
 		at += dir * left;
 		len -= left;
-		_tp_dab(at, tp_pressure, dir);
+		_tp_dab(at, p_pressure, dir);
 		left = step;
 	}
 	tp_left = left - len;

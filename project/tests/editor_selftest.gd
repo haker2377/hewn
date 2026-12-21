@@ -1052,6 +1052,24 @@ func _r88(scene: Node) -> void:
 	await undo(m)
 	dark = await _tp_file(path, true)
 	check(dark == 0, "Texture Paint: the stroke undone (%d)" % dark)
+	# Alt lines are committed at release, when stylus pressure is near zero.
+	var line_start := at - Vector2(12, 0)
+	var line_end := at + Vector2(12, 0)
+	await button(line_start, MOUSE_BUTTON_LEFT, true, true)
+	for pressure in [0.85, 0.01]:
+		var pen := InputEventMouseMotion.new()
+		pen.position = line_end
+		pen.global_position = surf.get_global_rect().position + line_end
+		pen.alt_pressed = true
+		pen.button_mask = MOUSE_BUTTON_MASK_LEFT
+		pen.pressure = pressure
+		surf.gui_input.emit(pen)
+		await frames(2)
+	await button(line_end, MOUSE_BUTTON_LEFT, false, true)
+	dark = await _tp_file(path, true)
+	check(dark > 0, "Alt line retains brush strength when the pen lifts (%d)" % dark)
+	await undo(m)
+	check(await _tp_file(path, true) == 0, "undo removes the entire Alt line")
 	# New is immediate. A pencil click writes one exact RGBA texel, including on a non-square image.
 	var base := EditorInterface.get_base_control()
 	var width := base.find_child("TPWidth", true, false)

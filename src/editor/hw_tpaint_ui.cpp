@@ -316,7 +316,8 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			} else if (start.distance_squared_to(mouse_pos) < 1e-6f) {
 				_tp_dab(start, 1.0f, Vector2());
 			} else {
-				_tp_stroke_to(mouse_pos);
+				// A straight line is committed on release. Use the same pressure as a single click.
+				_tp_stroke_to(mouse_pos, 1.0f);
 			}
 			_tp_anchor(p_cam, mouse_pos);
 			_tp_stroke_end();
@@ -350,7 +351,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 				const float spacing = dock && dock->tp_spacing ? MAX(1.0f, (float)dock->tp_spacing->get_value()) : 15.0f;
 				tp_left = MAX(1.0f, tp_radius * spacing * 0.01f);
 			}
-			_tp_stroke_to(mouse_pos);
+			_tp_stroke_to(mouse_pos, tp_pressure);
 		}
 		update_overlays();
 		return tp_painting ? AFTER_GUI_INPUT_STOP : AFTER_GUI_INPUT_PASS;

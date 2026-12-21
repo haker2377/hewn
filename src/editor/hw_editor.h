@@ -3183,7 +3183,7 @@ public:
 	void _tp_view(Camera3D *p_cam);
 	bool _tp_screen(const Vector4 &p_clip, Vector2 &r_px) const;
 	void _tp_dab(const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir);
-	void _tp_stroke_to(const Vector2 &p_pos);
+	void _tp_stroke_to(const Vector2 &p_pos, float p_pressure);
 	void _tp_stroke_end();
 	void _tp_fill(Camera3D *p_cam, const Vector2 &p_pos);
 	bool _tp_pick(Camera3D *p_cam, const Vector2 &p_pos, bool p_second);
