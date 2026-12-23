@@ -882,6 +882,83 @@ func _test_paint_materials(scene: Node) -> void:
 	await frames(5)
 
 
+func _test_push_limits(scene: Node) -> void:
+	var snap := godot_snap()
+	var was_snap := snap.button_pressed
+	snap.button_pressed = false
+	var m := HewnMesh3D.new()
+	scene.add_child(m)
+	m.owner = scene
+	m.shape = 1
+	await select_node(m)
+	var f := visible_face(m)
+	var n := m.get_face_normal(f)
+	var tangent := n.cross(cam.global_basis.x).normalized()
+	var side := n.cross(tangent)
+	var center := m.get_face_center(f)
+	var thickness := m.get_aabb().size.dot(n.abs())
+	var a := sp(m, center)
+	await move(a, true)
+	await drag(a, sp(m, center - n * thickness * 1.5), true)
+	var left := m.get_aabb().size.dot(n.abs())
+	check(left > 0.0 and left < thickness * 0.01 and m.get_face_count() == 6, "push limit: a convex block stops short of zero thickness (%f)" % left)
+	await undo(m)
+	# Remove one side. Moving the front must not stretch the open side to a clipping plane.
+	var open_sizes := PackedInt32Array()
+	var open_indices := PackedInt32Array()
+	for i in m.get_face_count():
+		if m.get_face_normal(i).dot(side) < 0.9:
+			open_sizes.append(m.get_face(i).size())
+			open_indices.append_array(m.get_face(i))
+	m.mesh_data = {"positions": m.get_vertices(), "face_sizes": open_sizes, "face_indices": open_indices}
+	await frames(3)
+	var before := m.get_aabb().size
+	await move(a, true)
+	await drag(a, sp(m, center + n * 0.3), true)
+	check(m.get_aabb().size.distance_to(before + n.abs() * 0.3) < 0.001, "push limit: open block keeps its other dimensions")
+	await undo(m)
+	# Two sheets of one mesh, then a short or angled side attached to the dragged face.
+	for kind in ["inside", "crossing", "short side", "clear", "taper"]:
+		var pts := PackedVector3Array()
+		var sizes := PackedInt32Array([4, 4])
+		var indices := PackedInt32Array([0, 1, 2, 3, 7, 6, 5, 4])
+		for depth in [0.0, -0.3]:
+			var r := Vector2(0.6, 0.6) if depth == 0.0 else Vector2(0.2, 0.2)
+			if kind == "crossing":
+				r = Vector2(0.6, 0.2) if depth == 0.0 else Vector2(0.2, 0.6)
+			for xy in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+				var p: Vector3 = n * depth + tangent * xy.x * r.x + side * xy.y * r.y
+				if depth != 0.0 and kind == "clear":
+					p += side * 2.0
+				pts.append(p)
+		if kind == "short side" or kind == "taper":
+			pts.resize(6)
+			pts[4] = pts[0] - n * 0.3
+			pts[5] = pts[1] - n * 0.8
+			if kind == "taper":
+				pts[4] -= tangent * 0.6
+				pts[5] = pts[1] - n * 0.3 + tangent * 0.6
+			indices = PackedInt32Array([0, 1, 2, 3, 1, 0, 4, 5])
+		m.mesh_data = {"positions": pts, "face_sizes": sizes, "face_indices": indices}
+		await frames(3)
+		a = sp(m, Vector3.ZERO)
+		await move(a, true)
+		await drag(a, sp(m, n if kind == "taper" else -n), true)
+		var dist := m.get_face_center(0).dot(n)
+		var expected := 0.3 if kind == "taper" else (-1.0 if kind == "clear" else -0.3)
+		var flat := true
+		for i in 4:
+			flat = flat and absf(m.get_vertex(i).dot(n) - dist) < 0.00001
+		check(flat and absf(dist - expected) < 0.001 and (kind == "clear" or absf(dist) < 0.3), "push limit: %s (%f)" % [kind, dist])
+		await undo(m)
+		check(m.get_vertices() == pts, "push limit: undo %s" % kind)
+	EditorInterface.get_selection().clear()
+	scene.remove_child(m)
+	m.queue_free()
+	await frames(2)
+	snap.button_pressed = was_snap
+
+
 func _test_mesh_selection(scene: Node) -> void:
 	var m := HewnMesh3D.new()
 	scene.add_child(m)
@@ -8640,6 +8717,7 @@ func _run() -> void:
 	await _r85(scene)
 	await _r86(scene)
 	await _r87(scene)
+	await _test_push_limits(scene)
 	await _test_mesh_selection(scene)
 	await _test_extrude_tool(scene)
 	# Texture creation notifications can intercept later simulated clicks in a small viewport.

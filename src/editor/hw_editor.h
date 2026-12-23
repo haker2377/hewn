@@ -2293,8 +2293,7 @@ private:
 	Vector2 push_press;
 	Dictionary push_before;
 	std::vector<int> push_verts;
-	std::vector<Vector3> push_pos;
-	std::vector<float> push_lims; // (the move of the plane that brings a corner to the far end of its edge; 0: none)
+	Vector2 push_limits; // safe interval along the local face normal
 	std::vector<Vector3> push_dirs; // (local) how each corner moves when the face's plane moves one unit: along the edge
 	// that leaves the face there, so the faces around keep their planes
 	Vector3 push_n_local;

@@ -1152,7 +1152,7 @@ func _test_plane_push() -> void:
 		cc_max = cc_max.max(v)
 	check(cc_max.y <= 1.0 + 1e-3 and cc_max.z <= 1.0 + 1e-3 and absf(cc_max.x - 1.5) < 1e-3, "plane push: nothing past the faces around (%s)" % cc_max)
 	check(not cc.move_face_plane(cc_right, 5.0), "plane push: stops before the side would vanish under the cut")
-	# with collapse (as the face drag does): past that the side goes into one corner and is left out
+	# with explicit collapse: past that the side goes into one corner and is left out
 	check(cc.move_face_plane(cc_right, 5.0, true), "plane push (collapse): the side pushed far out")
 	solid_ok(cc, "plane push: the side gone into a corner")
 	var cc_far := Vector3(-1e9, -1e9, -1e9)

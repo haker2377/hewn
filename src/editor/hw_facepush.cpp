@@ -4,6 +4,7 @@
 // mouse is outlined in yellow, also where
 // something covers it. A Shift click without a drag still selects as before.
 #include "hw_editor.h"
+#include "hw_push_limits.h"
 #include "../hw_undo_state.h"
 #include "hw_editor_util.h"
 
@@ -23,6 +24,20 @@ using namespace hw_editor;
 std::vector<int> hw_make_block(hewn::Mesh &m, const std::vector<int> &region, const Vector3 &d); // (hw_plugin.cpp)
 
 namespace {
+// An open mesh can pass the half-space test even when the planes do not bound
+// a solid. Allow T-junctions if the planes reconstruct a closed block.
+bool bounded_block(const hewn::Mesh &mesh, const hewn::Mesh &planes, int face) {
+	hewn::Topology tp;
+	tp.build(mesh);
+	for (const auto &adjacent : tp.edge_faces) {
+		if (adjacent.size() != 2) {
+			hewn::Mesh rebuilt;
+			return hewn::ops::move_face_plane(planes, face, 0, rebuilt) && hewn::ops::is_convex_block(rebuilt);
+		}
+	}
+	return true;
+}
+
 void line3d(Control *p_overlay, Camera3D *p_cam, Vector3 a, Vector3 b, const Color &c, float w) {
 	// (clipped at the camera: an end behind it would land anywhere on the screen)
 	const Vector3 eye = p_cam->get_global_position(), fwd = -p_cam->get_global_transform().basis.get_column(2).normalized();
@@ -251,28 +266,47 @@ void HewnEditorPlugin::_face_push_apply(HewnMesh3D *p_n, float p_t) {
 		return;
 	}
 	hewn::Mesh &m = p_n->get_data();
-	if (push_planes) {
-		// the faces where the planes now meet; no move where a face would vanish (it stays as it was last)
-		if (std::fabs(delta) < 1e-6f) {
-			m = push_orig; // (not moved: the faces as they were, those sharing a plane not joined)
-			p_n->selection = push_sel;
-			p_n->commit(true);
-			return;
+	float applied = CLAMP(delta, push_limits.x, push_limits.y);
+	hewn::Mesh out;
+	if (push_planes && std::fabs(applied) >= 1e-6f && !hewn::ops::move_face_plane(push_source, push_plane_face, applied, out)) {
+		// A single mouse event or snap step can overshoot. Find the last valid plane
+		// from the original mesh, independent of the previous preview.
+		float good = 0.0f, bad = applied;
+		for (int i = 0; i < 24 && std::fabs(bad - good) > 1e-6f; ++i) {
+			const float mid = (good + bad) * 0.5f;
+			hewn::Mesh candidate;
+			if (hewn::ops::move_face_plane(push_source, push_plane_face, mid, candidate)) {
+				good = mid;
+				out = std::move(candidate);
+			} else {
+				bad = mid;
+			}
 		}
-		hewn::Mesh out;
-		if (!hewn::ops::move_face_plane(push_source, push_plane_face, delta, out, true)) {
-			return;
+		if (applied > 0) {
+			push_limits.y = good;
+		} else {
+			push_limits.x = good;
 		}
-		const bool same = out.pos.size() == push_orig.pos.size() && out.faces.size() == push_orig.faces.size();
-		m = out;
-		p_n->selection = same ? push_sel : hewn::Selection();
-		p_n->commit(true);
-		return;
+		applied = good;
 	}
-	for (size_t i = 0; i < push_verts.size(); i++) {
-		// (a corner going along its edge stops at the edge's far end: it never runs on past the face beyond)
-		const float d = push_lims[i] != 0.0f && delta / push_lims[i] > 1.0f ? push_lims[i] : delta;
-		m.pos[push_verts[i]] = push_pos[i] + push_dirs[i] * d;
+	if (applied != delta) {
+		push_dist = p_t * (applied / delta);
+		push_snapped = false;
+	}
+	if (push_planes) {
+		if (std::fabs(applied) < 1e-6f) {
+			m = push_orig;
+			p_n->selection = push_sel;
+		} else {
+			const bool same = out.pos.size() == push_orig.pos.size() && out.faces.size() == push_orig.faces.size();
+			m = std::move(out);
+			p_n->selection = same ? push_sel : hewn::Selection();
+		}
+	} else {
+		for (size_t i = 0; i < push_verts.size(); i++) {
+			const int v = push_verts[i];
+			m.pos[v] = push_orig.pos[v] + push_dirs[i] * applied;
+		}
 	}
 	p_n->commit(true);
 }
@@ -424,44 +458,19 @@ int32_t HewnEditorPlugin::_face_push_input(Camera3D *p_cam, const Ref<InputEvent
 			push_n_local = hewn::face_normal(m, F).normalized();
 			push_n = n->get_global_transform().basis.inverse().transposed().xform(push_n_local).normalized();
 			push_verts.assign(F.v.begin(), F.v.end());
-			push_pos.clear();
-			push_dirs.clear();
-			push_lims.clear();
-			// each corner along the edge that leaves the face there (the faces around keep their planes); else straight
-			hewn::Topology tp;
-			tp.build(m);
-			for (int v : push_verts) {
-				push_pos.push_back(m.pos[v]);
-				std::vector<int> away;
-				for (size_t e = 0; e < tp.edges.size(); e++) {
-					const hewn::Edge &E = tp.edges[e];
-					if (E.a != v && E.b != v) {
-						continue;
-					}
-					const int w = E.a == v ? E.b : E.a;
-					if (std::find(F.v.begin(), F.v.end(), w) == F.v.end() && std::find(away.begin(), away.end(), w) == away.end()) {
-						away.push_back(w);
-					}
-				}
-				Vector3 dir = push_n_local;
-				float lim = 0.0f;
-				if (away.size() == 1) {
-					const Vector3 e = m.pos[away[0]] - m.pos[v];
-					const float en = e.normalized().dot(push_n_local);
-					if (std::fabs(en) > 0.2f) {
-						dir = e.normalized() / en;
-						lim = en * e.length();
-					}
-				}
-				push_dirs.push_back(dir);
-				push_lims.push_back(lim);
-			}
 			push_dist = 0.0f;
 			push_orig = m;
 			push_sel = n->selection;
 			// a convex block (faces may share a plane, ones that are not flat count as triangles): the face moves
 			// as a plane, the faces around keep theirs
 			push_planes = hewn::ops::convex_plane_mesh(m, push_face, push_source, push_plane_face);
+			if (push_planes && !push_block) {
+				push_planes = bounded_block(m, push_source, push_plane_face);
+			}
+			push_limits = Vector2(-1e30f, 1e30f);
+			if (!push_planes && !push_block) {
+				push_limits = hw_editor::face_push_limits(m, F, push_n_local, push_dirs);
+			}
 			if (push_block) {
 				// (the new block next to this object, the same transform and materials; seen while it is dragged)
 				HewnMesh3D *blk = memnew(HewnMesh3D);
