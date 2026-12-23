@@ -313,6 +313,16 @@ private:
 	// Pack's options, after a pack (bottom left): changing one packs again in place of the last one
 	PanelContainer *pack_panel = nullptr;
 	CheckBox *pack_rotate_check = nullptr, *pack_scale_check = nullptr;
+	CheckBox *pack_contour_check = nullptr, *pack_quarter_check = nullptr, *pack_pixels_check = nullptr;
+	SpinBox *pack_quality_field = nullptr;
+	bool pack_contour = false, pack_quarter = false, pack_pixels = false;
+	int pack_quality = 2;
+	float pack_pixel_margin = 4;
+	void _pin(bool p_on);
+	void _live_unwrap(HewnMesh3D *n);
+	void _unwrap_options(const String &op);
+	ConfirmationDialog *unwrap_dialog = nullptr;
+	bool live_unwrap = true;
 	SpinBox *pack_margin_field = nullptr;
 	int64_t pack_version = -1;
 	uint64_t pack_mesh = 0;

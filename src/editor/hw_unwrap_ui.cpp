@@ -5,7 +5,7 @@
 #include "hw_editor.h"
 #include "hw_editor_util.h"
 
-#include "../hw_unwrap.h"
+#include "hw_atlas_ui.h"
 
 #include <godot_cpp/classes/base_material3d.hpp>
 #include <godot_cpp/classes/camera3d.hpp>
@@ -16,7 +16,7 @@
 using namespace godot;
 
 bool HewnEditorPlugin::is_unwrap_op(const String &p_op) {
-	return p_op == "seams_by_angle" || p_op == "unwrap_angle" || p_op == "unwrap_conformal" || p_op == "unwrap_minstretch" || p_op == "smart_project" ||
+	return p_op == "seams_by_angle" || atlas_op(p_op) ||
 			p_op == "lightmap_unwrap" || p_op == "project_box" || p_op == "project_cylinder" || p_op == "project_sphere" || p_op == "project_view" ||
 			p_op == "quadrify" || p_op == "relax_uvs";
 }
@@ -215,19 +215,14 @@ void HewnEditorPlugin::_unwrap_op(const String &p_op, HewnMesh3D *n) {
 	const Vector2 origin = uv_min(n, faces);
 	hewn::unwrap::Layout lay;
 	std::vector<std::vector<int>> islands;
-	if (p_op == "unwrap_angle" || p_op == "unwrap_conformal" || p_op == "unwrap_minstretch") {
-		islands = hewn::unwrap::seam_islands(m, faces);
-		for (const std::vector<int> &is : islands) {
-			if (!hewn::unwrap::lscm(m, is, lay)) {
-				hewn::unwrap::planar(m, is, hewn::face_normal(m, m.faces[is[0]]), lay);
-			}
+	if (atlas_op(p_op)) {
+		std::vector<std::vector<Vector2>> current;
+		hewn::compute_uvs(m,n->uv_transform(),current);
+		for (int f : faces) lay[f] = current[f];
+		if (!hewn::unwrap::atlas(m,faces,atlas_options(this,p_op,0),origin,lay)) {
+			if (auto t = EditorInterface::get_singleton()->get_editor_toaster()) t->push_toast(hw_editor::T("Unwrap failed. Check seams, pins and packing settings."));
+			return;
 		}
-		// (angle based: a light relax evening the angles and areas out; minimum stretch: relaxed until it holds)
-		if (p_op != "unwrap_conformal") {
-			hewn::unwrap::relax(m, faces, lay, p_op == "unwrap_angle" ? 4 : 60);
-		}
-	} else if (p_op == "smart_project") {
-		islands = hewn::unwrap::smart_project(m, faces, (float)P("angle"), lay);
 	} else if (p_op == "relax_uvs") {
 		for (int f : faces) {
 			const hewn::Face &F = m.faces[f];
@@ -241,7 +236,7 @@ void HewnEditorPlugin::_unwrap_op(const String &p_op, HewnMesh3D *n) {
 			skip[f] = 0;
 		}
 		std::vector<std::vector<Vector2>> uv2;
-		hewn::lightmap_unwrap(m, MAX(0.001f, n->get_lightmap_texel_size()), skip, uv2);
+		(void)hewn::lightmap_unwrap(m, MAX(0.001f, n->get_lightmap_texel_size()), skip, uv2);
 		for (int f : faces) {
 			lay[f] = uv2[f];
 		}
@@ -298,7 +293,7 @@ void HewnEditorPlugin::_unwrap_op(const String &p_op, HewnMesh3D *n) {
 			lay[f] = l;
 		}
 	}
-	if (p_op != "relax_uvs" && p_op != "lightmap_unwrap") {
+	if (!atlas_op(p_op) && p_op != "relax_uvs" && p_op != "lightmap_unwrap") {
 		if (islands.empty()) {
 			islands = { faces };
 		}

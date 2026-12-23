@@ -4,7 +4,7 @@
 #include "hw_editor.h"
 #include "hw_editor_util.h"
 
-#include "../hw_unwrap.h"
+#include "hw_atlas_ui.h"
 
 #include <godot_cpp/classes/base_material3d.hpp>
 #include <godot_cpp/classes/editor_interface.hpp>
@@ -211,18 +211,23 @@ void HewnUVCanvas::open_u_menu() {
 			{ "Quadrify", "quadrify" }, { "Relax", "relax" }, { "Pack Islands", "pack" }, { "", "" },
 			{ "Align Horizontally", "align_h" }, { "Align Vertically", "align_v" }, { "Distribute Evenly", "distribute" }, { "", "" },
 			{ "Select Overlapping Islands", "select_overlap" }, { "Stack Similar Islands", "stack_similar" }, { "", "" },
-			{ "Fit to Hotspot Cell", "fit_cell" }, { "Fit to Hotspot Cell: Width", "fit_cell_w" }, { "Fit to Hotspot Cell: Height", "fit_cell_h" } };
+			{ "Fit to Hotspot Cell", "fit_cell" }, { "Fit to Hotspot Cell: Width", "fit_cell_w" }, { "Fit to Hotspot Cell: Height", "fit_cell_h" }, { "", "" },
+			{ "Automatic Unwrap", "auto_unwrap" }, { "Automatic Unwrap Settings", "auto_options" },
+			{ "Smart UV Project Settings", "smart_options" }, { "Select UV Problems", "uv_problems" },
+			{ "Pin  P", "pin" }, { "Unpin  Alt+P", "unpin" }, { "Live Unwrap", "live_unwrap" } };
 		for (int i = 0; i < (int)(sizeof(items) / sizeof(items[0])); i++) {
 			if (!items[i][0][0]) {
 				u_menu->add_separator();
 			} else {
-				u_menu->add_item(T(items[i][0]), i);
+				if (String(items[i][1]) == "live_unwrap") u_menu->add_check_item(T(items[i][0]), i);
+				else u_menu->add_item(T(items[i][0]), i);
 				u_menu->set_item_metadata(u_menu->get_item_count() - 1, String(items[i][1]));
 			}
 		}
 		u_menu->connect("id_pressed", callable_mp(this, &HewnUVCanvas::_on_u_menu));
 		add_child(u_menu);
 	}
+	u_menu->set_item_checked(u_menu->get_item_count()-1,live_unwrap);
 	u_menu->reset_size();
 	u_menu->set_position(Vector2i(get_screen_position() + mouse));
 	u_menu->popup();
@@ -244,6 +249,29 @@ void HewnUVCanvas::run_uv_op(const String &p_op) {
 		return;
 	}
 	const hewn::Mesh &m = n->get_data();
+	if (p_op == "pin" || p_op == "unpin") {
+		_pin(p_op == "pin");
+		return;
+	}
+	if (p_op == "live_unwrap") {
+		live_unwrap = !live_unwrap;
+		return;
+	}
+	if (p_op == "auto_options" || p_op == "smart_options" || p_op == "save_options") {
+		_unwrap_options(p_op);
+		return;
+	}
+	if (p_op == "uv_problems") {
+		auto shown = _shown_faces(n);
+		hewn::unwrap::Layout current;
+		for (int f : shown) for (int i = 0; i < m.faces[f].size(); ++i) current[f].push_back(_loop_uv(n,f,i));
+		auto bad = hewn::unwrap::problems(m,shown,current,plugin->op_param("auto_unwrap","distortion"));
+		sel.clear();
+		for (int f : bad) for (int i = 0; i < m.faces[f].size(); ++i) sel.insert(lkey(f,i));
+		if (sync_selection) _sync_to_3d(n);
+		queue_redraw();
+		return;
+	}
 	if (p_op == "select_overlap") {
 		// of each set of islands lying over each other, one (the last): moved, the others show
 		const std::vector<int> shown = _shown_faces(n);
@@ -337,19 +365,23 @@ void HewnUVCanvas::run_uv_op(const String &p_op) {
 		}
 		return mn.x > 1e29f ? Vector2() : mn;
 	};
-	if (p_op == "unwrap_angle" || p_op == "unwrap_conformal" || p_op == "unwrap_minstretch" || p_op == "smart_project" || p_op == "lightmap_unwrap" ||
-			p_op == "project_box" || p_op == "project_cylinder" || p_op == "project_sphere") {
+	if (atlas_op(p_op)) {
+		lay = current(faces);
+		if (!hewn::unwrap::atlas(m,faces,atlas_options(plugin,p_op,channel),origin_of(faces),lay)) {
+			plugin->cancel_edit();
+			if (auto t = EditorInterface::get_singleton()->get_editor_toaster()) t->push_toast(T("Unwrap failed. Check seams, pins and packing settings."));
+			return;
+		}
+	} else if (p_op == "lightmap_unwrap" || p_op == "project_box" || p_op == "project_cylinder" || p_op == "project_sphere") {
 		const Vector2 origin = origin_of(faces);
 		std::vector<std::vector<int>> islands;
-		if (p_op == "smart_project") {
-			islands = hewn::unwrap::smart_project(m, faces, 66.0f, lay);
-		} else if (p_op == "lightmap_unwrap") {
+		if (p_op == "lightmap_unwrap") {
 			std::vector<char> skip(m.faces.size(), 1);
 			for (int f : faces) {
 				skip[f] = 0;
 			}
 			std::vector<std::vector<Vector2>> uv2;
-			hewn::lightmap_unwrap(m, MAX(0.001f, n->get_lightmap_texel_size()), skip, uv2);
+			(void)hewn::lightmap_unwrap(m, MAX(0.001f, n->get_lightmap_texel_size()), skip, uv2);
 			for (int f : faces) {
 				lay[f] = uv2[f];
 			}
@@ -370,16 +402,6 @@ void HewnUVCanvas::run_uv_op(const String &p_op) {
 				hewn::unwrap::project_sphere(m, faces, frame, lay);
 			}
 			islands = { faces };
-		} else {
-			islands = hewn::unwrap::seam_islands(m, faces);
-			for (const std::vector<int> &is : islands) {
-				if (!hewn::unwrap::lscm(m, is, lay)) {
-					hewn::unwrap::planar(m, is, hewn::face_normal(m, m.faces[is[0]]), lay);
-				}
-			}
-			if (p_op != "unwrap_conformal") {
-				hewn::unwrap::relax(m, faces, lay, p_op == "unwrap_angle" ? 4 : 60);
-			}
 		}
 		if (p_op != "lightmap_unwrap") {
 			hewn::unwrap::row(islands, lay, origin, 0.1f);

@@ -1252,7 +1252,10 @@ The Hewn UV dock: the UVs over the texture. UV / UV2 - in the header.
 - 1 / 2 / 3 - vertices, edges, faces; click, Shift, box - select; L - island.
 - G / R / S or a drag, X / Y - an axis.
 - H / Shift+H / Alt+H - hide, hide the rest, show.
-- U - unwraps and aligning, Ctrl+P - pack.
+- U - Automatic Unwrap chooses cuts and packs the islands.
+- U - Select UV Problems finds overlaps, flipped faces and distortion.
+- P / Alt+P - pin / unpin vertices. Live Unwrap updates the island as you move pinned vertices.
+- Ctrl+P - pack islands. Pack by Shape can place islands inside holes.
 - The first button - the selection shared with the viewport.
 
 ## Sculpting

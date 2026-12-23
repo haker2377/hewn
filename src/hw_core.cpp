@@ -9,6 +9,7 @@ namespace hewn {
 // ------------------------------------------------------------------ Face
 
 void Face::ensure_attrs() {
+	if (uv_pins.size() != v.size()) uv_pins.clear();
 	const size_t n = v.size();
 	if (uv.size() != n) {
 		uv.resize(n, Vector2());
@@ -42,6 +43,7 @@ void Face::reverse() {
 	std::reverse(uv.begin(), uv.end());
 	std::reverse(col.begin(), col.end());
 	std::reverse(uv2.begin(), uv2.end());
+	std::reverse(uv_pins.begin(), uv_pins.end());
 	reverse_groups(cust);
 }
 
@@ -63,6 +65,7 @@ void Face::rotate_to(int corner) {
 	}
 	std::rotate(v.begin(), v.begin() + corner, v.end());
 	std::rotate(uv.begin(), uv.begin() + corner, uv.end());
+	if (!uv_pins.empty()) std::rotate(uv_pins.begin(), uv_pins.begin() + corner, uv_pins.end());
 	std::rotate(col.begin(), col.begin() + corner, col.end());
 	if (!uv2.empty()) {
 		std::rotate(uv2.begin(), uv2.begin() + corner, uv2.end());
@@ -76,6 +79,7 @@ void Face::erase_corner(int i) {
 	ensure_attrs();
 	v.erase(v.begin() + i);
 	uv.erase(uv.begin() + i);
+	if (!uv_pins.empty()) uv_pins.erase(uv_pins.begin() + i);
 	col.erase(col.begin() + i);
 	if (!uv2.empty()) {
 		uv2.erase(uv2.begin() + i);
@@ -89,6 +93,7 @@ void Face::insert_corner(int at, int vid, const Vector2 &p_uv, const Color &c) {
 	ensure_attrs();
 	v.insert(v.begin() + at, vid);
 	uv.insert(uv.begin() + at, p_uv);
+	if (!uv_pins.empty()) uv_pins.insert(uv_pins.begin() + at, 0);
 	col.insert(col.begin() + at, c);
 	if (!uv2.empty()) {
 		// (between its neighbors)

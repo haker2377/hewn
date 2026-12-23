@@ -103,6 +103,8 @@ struct UVParams {
 struct Face {
 	std::vector<int> v; // ring of position indices
 	std::vector<Vector2> uv; // per-corner manual UVs (used when manual_uv)
+	std::vector<unsigned char> uv_pins; // optional corner mask, bit 0 UV, bit 1 UV2
+	bool pinned(int i, int channel) const { return uv_pins.size() == v.size() && (uv_pins[i] & (1 << channel)); }
 	std::vector<Vector2> uv2; // per-corner hand made second UVs (UV2), set in the UV editor; empty: the lightmap's own (or none)
 	std::vector<Color> col; // per-corner vertex colors
 	std::vector<Color> cust; // per corner the CUSTOM0..3 channels (4 values each); empty: none painted

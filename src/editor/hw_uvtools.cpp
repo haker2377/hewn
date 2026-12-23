@@ -398,7 +398,7 @@ void HewnEditorPlugin::_uv_menu(Camera3D *p_cam) {
 	_show_menu(p_cam, "UV",
 			{ { "Mark Seam", "mark_seam" }, { "Clear Seam", "clear_seam" }, { "Seams by Angle", "seams_by_angle" }, { "", "" },
 					{ "Unwrap (Angle Based)", "unwrap_angle" }, { "Unwrap (Conformal)", "unwrap_conformal" }, { "Unwrap (Minimum Stretch)", "unwrap_minstretch" },
-					{ "Smart UV Project", "smart_project" }, { "Quadrify", "quadrify" }, { "Relax", "relax_uvs" }, { "", "" },
+					{ "Automatic Unwrap", "auto_unwrap" }, { "Smart UV Project", "smart_project" }, { "Quadrify", "quadrify" }, { "Relax", "relax_uvs" }, { "", "" },
 					{ "Cube Projection", "project_box" }, { "Cylinder Projection", "project_cylinder" }, { "Sphere Projection", "project_sphere" },
 					{ "Project from View", "project_view" }, { "", "" },
 					{ "Move Texture", "uv:modal:0" }, { "Rotate Texture", "uv:modal:1" }, { "Scale Texture", "uv:modal:2" }, { "", "" },

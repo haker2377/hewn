@@ -228,9 +228,24 @@ const std::vector<Field> &fields_for(const String &p_op) {
 		static const std::vector<Field> seam_angle = { { "angle", "Angle (deg)", F_FLOAT, 30, 1, 180, 0.5 } };
 		return seam_angle;
 	}
-	if (p_op == "smart_project") {
-		static const std::vector<Field> smart = { { "angle", "Angle Limit (deg)", F_FLOAT, 66, 1, 89, 0.5 } };
-		return smart;
+	if (p_op == "smart_project" || p_op == "auto_unwrap") {
+		static const std::vector<Field> automatic = {
+			{ "angle", "Angle Limit (deg)", F_FLOAT, 66, 1, 89, 0.5 },
+			{ "distortion", "Max Stretch Ratio", F_FLOAT, 1.6, 1.01, 20, 0.05 },
+			{ "seams", "Respect Seams", F_BOOL, 1, 0, 1, 1 },
+			{ "materials", "Split by Material", F_BOOL, 0, 0, 1, 1 },
+			{ "sharp", "Split at Sharp Edges", F_BOOL, 1, 0, 1, 1 },
+			{ "density", "Keep Texel Density", F_BOOL, 0, 0, 1, 1 },
+			{ "margin", "Margin", F_FLOAT, 0.01, 0, 0.25, 0.001 },
+			{ "pack", "Pack Islands", F_BOOL, 1, 0, 1, 1 }
+		};
+		static const std::vector<Field> smart = [] {
+			auto fields = automatic;
+			fields.back().def = 0;
+			fields.push_back({ "merge", "Merge Small Islands", F_BOOL, 1, 0, 1, 1 });
+			return fields;
+		}();
+		return p_op == "smart_project" ? smart : automatic;
 	}
 	if (p_op == "relax_uvs") {
 		static const std::vector<Field> rel = { { "iterations", "Iterations", F_INT, 10, 1, 500, 1 } };

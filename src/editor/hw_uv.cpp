@@ -17,11 +17,12 @@
 #include <godot_cpp/classes/panel_container.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/grid_container.hpp>
+#include <godot_cpp/classes/scroll_container.hpp>
 #include <unordered_set>
 #include <godot_cpp/classes/spin_box.hpp>
 #include <godot_cpp/classes/h_slider.hpp>
 #include <godot_cpp/classes/check_box.hpp>
-#include "../hw_unwrap.h"
+#include "hw_atlas_ui.h"
 #include "hw_editor_util.h"
 
 #include <godot_cpp/classes/base_material3d.hpp>
@@ -110,9 +111,7 @@ bool shelf_pack(const std::vector<Vector2> &p_sizes, float p_scale, float p_marg
 	float x = p_margin, y = p_margin, row = 0.0f;
 	for (int i : order) {
 		const Vector2 s = p_sizes[i] * p_scale;
-		if (s.x + 2.0f * p_margin > 1.0f) {
-			return false;
-		}
+		// In fixed-density mode allow overflow but still place every island.
 		if (x + s.x + p_margin > 1.0f) {
 			x = p_margin;
 			y += row + p_margin;
@@ -122,7 +121,7 @@ bool shelf_pack(const std::vector<Vector2> &p_sizes, float p_scale, float p_marg
 		x += s.x + p_margin;
 		row = MAX(row, s.y);
 	}
-	return y + row + p_margin <= 1.0f;
+	return y + row + p_margin <= 1.0f && std::all_of(p_sizes.begin(),p_sizes.end(),[&](Vector2 s){ return s.x*p_scale+2*p_margin <= 1.0f; });
 }
 
 } // namespace
@@ -726,6 +725,7 @@ void HewnUVCanvas::_update_xf(bool p_ctrl) {
 		}
 		_set_loop_uv(n, loop_face(it.first), loop_corner(it.first), uv);
 	}
+	if (live_unwrap) _live_unwrap(n);
 	n->commit(false);
 	queue_redraw();
 }
@@ -826,7 +826,27 @@ void HewnUVCanvas::_pack(bool p_pack) {
 	if (faces.empty()) {
 		return;
 	}
-	const std::vector<std::vector<int>> islands = _islands(n, faces);
+	// A partial selection must not pull part of an anchored island away.
+	// Keep the full island as an obstacle even when it is not selected.
+	std::set<int> locked;
+	hewn::unwrap::Islands obstacles;
+	if (std::any_of(m.faces.begin(),m.faces.end(),[](const hewn::Face &f){ return !f.uv_pins.empty(); })) {
+		for (const auto &island : _all_islands(n)) {
+			bool pinned = false;
+			for (int f : island) {
+				const auto &face = m.faces[f];
+				for (int j = 0; j < face.size() && !pinned; ++j) pinned = face.pinned(j,channel);
+				if (pinned) break;
+			}
+			if (pinned) {
+				locked.insert(island.begin(),island.end());
+				obstacles.push_back(island);
+			}
+		}
+		faces.erase(std::remove_if(faces.begin(),faces.end(),[&](int f){ return locked.count(f); }),faces.end());
+		if (faces.empty()) return;
+	}
+	auto islands = _islands(n, faces);
 	struct Isl {
 		std::vector<uint64_t> loops;
 		std::vector<Vector2> uv;
@@ -877,7 +897,7 @@ void HewnUVCanvas::_pack(bool p_pack) {
 		if (!p_pack) {
 			continue;
 		}
-		if (pack_rotate) {
+		if (pack_rotate && !pack_quarter) {
 			// the smallest bounding box: one of the hull's edges lies on it
 			const std::vector<Vector2> hull = convex_hull(I.uv);
 			float best_area = 1e30f, best_angle = 0.0f;
@@ -921,7 +941,33 @@ void HewnUVCanvas::_pack(bool p_pack) {
 		}
 		sizes.push_back((mx - mn).max(Vector2(1e-6f, 1e-6f)));
 	}
-	if (p_pack) {
+	Vector2 tiling;
+	Ref<Texture2D> tex = _texture(n,tiling);
+	float tex_px = tex.is_valid() ? (float)tex->get_width() : 256.0f;
+	float extent = tex.is_valid() ? MIN(tex_px*tiling.x,tex->get_height()*tiling.y) : tex_px;
+	float margin = pack_pixels ? pack_pixel_margin / MAX(1.0f,extent) : pack_margin;
+	const bool use_shapes = p_pack && (pack_contour || (pack_rotate && pack_quarter) || !locked.empty());
+	if (use_shapes) {
+		hewn::unwrap::Layout layout;
+		for (size_t i = 0; i < isl.size(); ++i) {
+			const Isl &item = isl[i];
+			for (size_t j = 0; j < item.loops.size(); ++j) {
+				layout[loop_face(item.loops[j])].push_back(item.uv[j]);
+			}
+		}
+		islands.insert(islands.end(),obstacles.begin(),obstacles.end());
+		for (int f : locked) {
+			for (int i = 0; i < m.faces[f].size(); ++i) layout[f].push_back(_loop_uv(n,f,i));
+		}
+		float fixed = pack_density_on ? pack_density / MAX(1e-6f,tex_px*tiling.x) : 0;
+		if (!hewn::unwrap::nest(islands,layout,locked,margin,pack_quality,pack_rotate,fixed)) {
+			plugin->cancel_edit();
+			if (auto t = EditorInterface::get_singleton()->get_editor_toaster()) t->push_toast(T("Islands do not fit. Reduce margin or density."));
+			return;
+		}
+		for (int f : locked) layout.erase(f);
+		_write_layout(n,layout);
+	} else if (p_pack) {
 		// the largest scale at which the shelves still fit (bisection)
 		float big = 0.0f;
 		for (const Vector2 &s : sizes) {
@@ -931,23 +977,22 @@ void HewnUVCanvas::_pack(bool p_pack) {
 		std::vector<Vector2> pos, best_pos;
 		if (pack_density_on) {
 			// (the pixel density asked for: a UV unit is the texture's size in meters at it; the shelves as they come)
-			Vector2 tiling;
-			Ref<Texture2D> tex = _texture(n, tiling);
-			const float tex_px = tex.is_valid() ? (float)tex->get_width() : 256.0f;
 			lo = MAX(1e-9f, pack_density / (tex_px * MAX(1e-6f, tiling.x)));
-			shelf_pack(sizes, lo, pack_margin, best_pos);
+			shelf_pack(sizes, lo, margin, best_pos);
 		}
 		for (int it = 0; it < 40 && !pack_density_on; it++) {
 			const float mid = (lo + hi) * 0.5f;
-			if (shelf_pack(sizes, mid, pack_margin, pos)) {
+			if (shelf_pack(sizes, mid, margin, pos)) {
 				lo = mid;
 				best_pos = pos;
 			} else {
 				hi = mid;
 			}
 		}
-		if (best_pos.empty()) {
-			shelf_pack(sizes, lo, pack_margin, best_pos);
+		if (best_pos.empty() || !(lo > 0)) {
+			plugin->cancel_edit();
+			if (auto t = EditorInterface::get_singleton()->get_editor_toaster()) t->push_toast(T("Islands do not fit. Reduce margin or density."));
+			return;
 		}
 		for (size_t i = 0; i < isl.size(); i++) {
 			for (Vector2 &p : isl[i].uv) {
@@ -955,9 +1000,11 @@ void HewnUVCanvas::_pack(bool p_pack) {
 			}
 		}
 	}
-	for (const Isl &I : isl) {
-		for (size_t j = 0; j < I.loops.size(); j++) {
-			_set_loop_uv(n, loop_face(I.loops[j]), loop_corner(I.loops[j]), I.uv[j]);
+	if (!use_shapes) {
+		for (const Isl &I : isl) {
+			for (size_t j = 0; j < I.loops.size(); j++) {
+				_set_loop_uv(n, loop_face(I.loops[j]), loop_corner(I.loops[j]), I.uv[j]);
+			}
 		}
 	}
 	n->commit(false);
@@ -1378,6 +1425,8 @@ void HewnUVCanvas::_process(double p_delta) {
 		UndoRedo *h = pm ? ur->get_history_undo_redo(ur->get_object_history_id(pm)) : nullptr;
 		if (!h || (int64_t)h->get_version() != pack_version || pm != n) {
 			pack_panel->hide();
+		} else if (Vector2(pack_panel->get_meta("canvas_size", Vector2())) != get_size()) {
+			_show_pack_panel();
 		}
 	}
 }
@@ -1395,7 +1444,10 @@ void HewnUVCanvas::_show_pack_panel() {
 			pack_panel->add_theme_stylebox_override("panel", sb);
 		}
 		VBoxContainer *v = memnew(VBoxContainer);
-		pack_panel->add_child(v);
+		auto scroll = memnew(ScrollContainer);
+		scroll->set_name("Scroll");
+		pack_panel->add_child(scroll);
+		scroll->add_child(v);
 		Label *t = memnew(Label);
 		t->set_text("Pack Islands");
 		v->add_child(t);
@@ -1411,6 +1463,24 @@ void HewnUVCanvas::_show_pack_panel() {
 		pack_rotate_check = memnew(CheckBox);
 		pack_rotate_check->connect("toggled", callable_mp(this, &HewnUVCanvas::_on_pack_toggle));
 		row("Rotate", pack_rotate_check);
+		auto toggle = [&](const String &label) {
+			auto check = memnew(CheckBox);
+			check->connect("toggled",callable_mp(this,&HewnUVCanvas::_on_pack_toggle));
+			row(label,check);
+			return check;
+		};
+		pack_quarter_check = toggle("Quarter Turns Only");
+		pack_quarter_check->set_name("UVPackQuarter");
+		pack_contour_check = toggle("Pack by Shape");
+		pack_contour_check->set_name("UVPackContour");
+		pack_quality_field = memnew(SpinBox);
+		pack_quality_field->set_min(1);
+		pack_quality_field->set_max(3);
+		pack_quality_field->set_step(1);
+		pack_quality_field->connect("value_changed",callable_mp(this,&HewnUVCanvas::_on_pack_option));
+		row("Packing Quality",pack_quality_field);
+		pack_pixels_check = toggle("Margin in Pixels");
+		pack_pixels_check->set_name("UVPackMarginPixels");
 		pack_scale_check = memnew(CheckBox);
 		pack_scale_check->connect("toggled", callable_mp(this, &HewnUVCanvas::_on_pack_toggle));
 		row("Same Texel Density", pack_scale_check);
@@ -1429,6 +1499,7 @@ void HewnUVCanvas::_show_pack_panel() {
 		density_field->connect("value_changed", callable_mp(this, &HewnUVCanvas::_on_pack_option));
 		row("", density_field);
 		pack_margin_field = memnew(SpinBox);
+		pack_margin_field->set_name("UVPackMargin");
 		pack_margin_field->set_min(0);
 		pack_margin_field->set_max(0.25);
 		pack_margin_field->set_step(0.001);
@@ -1442,9 +1513,24 @@ void HewnUVCanvas::_show_pack_panel() {
 	density_check->set_pressed_no_signal(pack_density_on);
 	density_field->set_value_no_signal(pack_density);
 	density_field->set_editable(pack_density_on);
-	pack_margin_field->set_value_no_signal(pack_margin);
+	pack_quarter_check->set_pressed_no_signal(pack_quarter);
+	pack_quarter_check->set_disabled(!pack_rotate);
+	pack_contour_check->set_pressed_no_signal(pack_contour);
+	pack_quality_field->set_value_no_signal(pack_quality);
+	pack_quality_field->set_editable(pack_contour || (pack_quarter && pack_rotate));
+	pack_pixels_check->set_pressed_no_signal(pack_pixels);
+	pack_margin_field->set_block_signals(true);
+	pack_margin_field->set_max(pack_pixels ? 4096 : 0.25);
+	pack_margin_field->set_step(pack_pixels ? 1 : 0.001);
+	pack_margin_field->set_value_no_signal(pack_pixels ? pack_pixel_margin : pack_margin);
+	pack_margin_field->set_block_signals(false);
+	pack_panel->set_meta("canvas_size",get_size());
+	auto scroll = pack_panel->get_node<ScrollContainer>("Scroll");
+	Vector2 content = Object::cast_to<Control>(scroll->get_child(0))->get_combined_minimum_size();
+	float reserved = 32 * EditorInterface::get_singleton()->get_editor_scale();
+	scroll->set_custom_minimum_size(Vector2(MIN(content.x+reserved, MAX(180.f,get_size().x-reserved)),MIN(content.y,MAX(100.f,get_size().y-reserved))));
 	pack_panel->reset_size();
-	pack_panel->set_position(Vector2(8, get_size().y - pack_panel->get_combined_minimum_size().y - 8));
+	pack_panel->set_position(Vector2(8, MAX(0.f,get_size().y - pack_panel->get_combined_minimum_size().y - 8)));
 	pack_panel->show();
 	EditorUndoRedoManager *ur = plugin->get_undo_redo();
 	UndoRedo *h = ur->get_history_undo_redo(ur->get_object_history_id(n));
@@ -1465,7 +1551,12 @@ void HewnUVCanvas::_on_pack_option(double p_unused) {
 	pack_scale = pack_scale_check->is_pressed();
 	pack_density_on = density_check->is_pressed();
 	pack_density = MAX(1.0f, (float)density_field->get_value());
-	pack_margin = (float)pack_margin_field->get_value();
+	pack_quarter = pack_quarter_check->is_pressed();
+	pack_contour = pack_contour_check->is_pressed();
+	pack_quality = (int)pack_quality_field->get_value();
+	if (pack_pixels) pack_pixel_margin = (float)pack_margin_field->get_value();
+	else pack_margin = (float)pack_margin_field->get_value();
+	pack_pixels = pack_pixels_check->is_pressed();
 	// (the last pack taken back, packed again with these)
 	EditorUndoRedoManager *ur = plugin->get_undo_redo();
 	UndoRedo *h = ur->get_history_undo_redo(ur->get_object_history_id(n));
@@ -1479,7 +1570,13 @@ void HewnUVCanvas::_on_pack_option(double p_unused) {
 		return;
 	}
 	sel = keep;
+	const uint64_t base_version = h->get_version();
 	_pack(true);
+	// A rejected setting must leave the last successful pack in place.
+	if (h->get_version() == base_version && h->has_redo() && h->redo()) {
+		sel = keep;
+		_show_pack_panel();
+	}
 }
 
 // ------------------------------------------------------------------ drawing
@@ -1687,6 +1784,13 @@ void HewnUVCanvas::_draw() {
 					}
 				}
 			}
+		}
+	}
+	for (int f : faces) {
+		const auto &face = m.faces[f];
+		if (face.uv_pins.empty()) continue;
+		for (int i = 0; i < face.size(); ++i) if (face.pinned(i,channel)) {
+			draw_arc(to_screen(_loop_uv(n,f,i)),dot+2,0,Math::TAU,16,st.vert,1.5f,true);
 		}
 	}
 	if (xf != XF_NONE && xf_snapped) {
@@ -1923,6 +2027,8 @@ void HewnUVCanvas::_gui_input(const Ref<InputEvent> &p_event) {
 		on_menu(203);
 	} else if (code == KEY_L) {
 		on_menu(204);
+	} else if (code == KEY_P && !ctrl && !shift) {
+		_pin(!alt);
 	} else if (code == KEY_P && ctrl) {
 		on_menu(400);
 	} else if (code == KEY_U && !ctrl && !alt && !shift) {

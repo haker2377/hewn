@@ -19,15 +19,16 @@ using Layout = std::map<int, std::vector<Vector2>>;
 
 // the faces in islands: joined over shared sides that are not seams
 std::vector<std::vector<int>> seam_islands(const Mesh &m, const std::vector<int> &faces);
-// one island laid out by LSCM (angles kept as well as they can be), its area the faces' own; false: it can not be
-bool lscm(const Mesh &m, const std::vector<int> &faces, Layout &r_out, bool p_interactive = false, std::vector<double> *io_start = nullptr);
+struct Constraints {
+	std::map<int, Vector2> pins;
+	std::vector<Vector2> intrinsic; // third point of each triangle, first edge mapped to (0,0)..(1,0)
+};
+// Add a single chart to the layout, preserving previously solved charts.
+bool lscm(const Mesh &m, const std::vector<int> &faces, Layout &r_out, bool p_interactive = false, std::vector<double> *io_start = nullptr, const Constraints *constraints = nullptr);
 // the layout's islands' triangles brought towards the faces' own shape (as-rigid-as-possible), each island in place
 void relax(const Mesh &m, const std::vector<int> &faces, Layout &io, int iterations);
 // planar: onto the plane across `n` (its own axes)
 void planar(const Mesh &m, const std::vector<int> &faces, const Vector3 &n, Layout &r_out);
-// Smart UV Project: faces grouped by normal (within `angle` degrees of a group's), each group projected flat and
-// split into its connected parts
-std::vector<std::vector<int>> smart_project(const Mesh &m, const std::vector<int> &faces, float angle, Layout &r_out);
 // box (each face along the axis its normal is closest to), cylinder / sphere about `frame`'s Y through its origin
 void project_box(const Mesh &m, const std::vector<int> &faces, const Transform3D &frame, Layout &r_out);
 void project_cylinder(const Mesh &m, const std::vector<int> &faces, const Transform3D &frame, Layout &r_out);

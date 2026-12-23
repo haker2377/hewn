@@ -2823,9 +2823,14 @@ Dictionary HewnMesh3D::get_mesh_data() const {
 		any_uv2 = any_uv2 || (!f.uv2.empty() && f.uv2.size() == f.v.size());
 	}
 	PackedVector2Array uv2s;
+	PackedInt32Array pins;
 	for (const hewn::Face &f : data.faces) {
 		sizes.push_back(f.size());
 		for (int i = 0; i < f.size(); i++) {
+			if (f.uv_pins.size() == f.v.size() && f.uv_pins[i]) {
+				pins.push_back((int)indices.size());
+				pins.push_back(f.uv_pins[i]);
+			}
 			indices.push_back(f.v[i]);
 			uvs.push_back(i < (int)f.uv.size() ? f.uv[i] : Vector2());
 			colors.push_back(i < (int)f.col.size() ? f.col[i] : Color(1, 1, 1, 1));
@@ -2864,6 +2869,7 @@ Dictionary HewnMesh3D::get_mesh_data() const {
 	d["positions"] = hw_packed<PackedVector3Array>(positions);
 	d["face_sizes"] = hw_packed<PackedInt32Array>(sizes);
 	d["face_indices"] = hw_packed<PackedInt32Array>(indices);
+	if (!pins.is_empty()) d["uv_pins"] = pins;
 	d["face_uvs"] = hw_packed<PackedVector2Array>(uvs);
 	bool any_color = false; // (nothing painted: no colors saved, they load as white)
 	for (int64_t i = 0; i < colors.size() && !any_color; i++) {
@@ -2997,6 +3003,8 @@ void HewnMesh3D::set_mesh_data(const Dictionary &d) {
 	const auto *positions_p = positions.ptr();
 	const auto *sizes_p = sizes.ptr();
 	const auto *indices_p = indices.ptr();
+	const PackedInt32Array pins = d.get("uv_pins", PackedInt32Array());
+	int pin = 0;
 	const auto *uvs_p = uvs.ptr();
 	const auto *colors_p = colors.ptr();
 	const auto *customs_p = customs.ptr();
@@ -3038,6 +3046,11 @@ void HewnMesh3D::set_mesh_data(const Dictionary &d) {
 		F.col.reserve(n);
 		for (int i = 0; i < n; i++, k++) {
 			F.v.push_back(indices_p[k]);
+			if (pin + 1 < pins.size() && pins[pin] == k) {
+				F.uv_pins.resize(n);
+				F.uv_pins[i] = pins[pin + 1] & 3;
+				pin += 2;
+			}
 			F.uv.push_back(k < uvs_n ? uvs_p[k] : Vector2());
 			F.col.push_back(k < colors_n ? colors_p[k] : Color(1, 1, 1, 1));
 			if ((k + 1) * 4 <= customs_n) {

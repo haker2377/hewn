@@ -16,7 +16,7 @@ using godot::Vector2i;
 namespace hewn {
 namespace unwrap {
 
-bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout, bool p_interactive, std::vector<double> *io_start) {
+bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout, bool p_interactive, std::vector<double> *io_start, const Constraints *constraints) {
 	std::unordered_map<int, int> idx;
 	std::vector<int> verts;
 	for (int f : p_faces) {
@@ -48,12 +48,16 @@ bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout, bool
 				continue;
 			}
 			const Vector3 e1 = (p1 - p0).normalized(), e2 = nn.normalized().cross(e1);
-			const Vector2 q[3] = { Vector2(), Vector2((p1 - p0).dot(e1), 0.0f), Vector2((p2 - p0).dot(e1), (p2 - p0).dot(e2)) };
+			Vector2 q[3] = { Vector2(), Vector2((p1 - p0).dot(e1), 0.0f), Vector2((p2 - p0).dot(e1), (p2 - p0).dot(e2)) };
+			area3 += 0.5 * nn.length();
+			if (constraints && constraints->intrinsic.size() == m.faces.size()) {
+				q[1] = Vector2(1, 0);
+				q[2] = constraints->intrinsic[f];
+			}
 			const float A = 0.5f * (q[1].x * q[2].y - q[2].x * q[1].y);
 			if (A < 1e-12f) {
 				continue;
 			}
-			area3 += A;
 			const float sw = std::sqrt(A);
 			Row r1, r2;
 			for (int j = 0; j < 3; j++) {
@@ -117,6 +121,18 @@ bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout, bool
 				x[2 * i] = q.x;
 				x[2 * i + 1] = q.y;
 			}
+		}
+	}
+	const bool constrained = constraints && constraints->pins.size() >= 2;
+	if (constrained) {
+		std::fill(pinned.begin(), pinned.end(), 0);
+		for (auto &[v, uv] : constraints->pins) {
+			auto it = idx.find(v);
+			if (it == idx.end() || !uv.is_finite()) return false;
+			int k = it->second;
+			pinned[2*k] = pinned[2*k+1] = 1;
+			x[2*k] = uv.x;
+			x[2*k+1] = -uv.y;
 		}
 	}
 	// Repeated interactive solves on large patches spend most of their time
@@ -296,8 +312,7 @@ bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout, bool
 	if (!(area2 > 1e-12) || !std::isfinite(area2)) {
 		return false; // (folded over itself: not a patch it can lay out)
 	}
-	const double s = std::sqrt(area3 / area2);
-	r_layout.clear();
+	const double s = constrained ? 1.0 : std::sqrt(area3 / area2);
 	for (int f : p_faces) {
 		std::vector<Vector2> l;
 		for (int v : m.faces[f].v) {
@@ -375,56 +390,6 @@ void planar(const Mesh &m, const std::vector<int> &faces, const Vector3 &n, Layo
 		}
 		r_out[f] = l;
 	}
-}
-
-std::vector<std::vector<int>> smart_project(const Mesh &m, const std::vector<int> &faces, float angle, Layout &r_out) {
-	const float cos_lim = std::cos(angle * 3.14159265f / 180.0f);
-	std::vector<Vector3> nrm(m.faces.size());
-	std::vector<float> area(m.faces.size(), 0.0f);
-	for (int f : faces) {
-		const Vector3 r = face_normal_raw(m, m.faces[f]);
-		area[f] = r.length();
-		nrm[f] = r.length() > 1e-12f ? r.normalized() : Vector3(0, 1, 0);
-	}
-	// group normals: the largest face not in one yet starts a group; its normal the group's (area weighted)
-	std::vector<int> order = faces;
-	std::sort(order.begin(), order.end(), [&](int a, int b) { return area[a] > area[b]; });
-	std::vector<Vector3> groups;
-	std::unordered_map<int, int> group_of;
-	for (int f : order) {
-		int best = -1;
-		float bd = cos_lim;
-		for (int g = 0; g < (int)groups.size(); g++) {
-			const float d = groups[g].normalized().dot(nrm[f]);
-			if (d >= bd) {
-				bd = d;
-				best = g;
-			}
-		}
-		if (best < 0) {
-			best = (int)groups.size();
-			groups.push_back(Vector3());
-		}
-		groups[best] += nrm[f] * std::max(1e-6f, area[f]);
-		group_of[f] = best;
-	}
-	// each group: projected along its normal, split into the parts joined by sides
-	std::vector<std::vector<int>> islands;
-	for (int g = 0; g < (int)groups.size(); g++) {
-		std::vector<int> fs;
-		for (int f : faces) {
-			if (group_of[f] == g) {
-				fs.push_back(f);
-			}
-		}
-		planar(m, fs, groups[g], r_out);
-		Mesh none = m;
-		none.edge_attrs.clear();
-		for (const std::vector<int> &part : seam_islands(none, fs)) {
-			islands.push_back(part);
-		}
-	}
-	return islands;
 }
 
 void project_box(const Mesh &m, const std::vector<int> &faces, const Transform3D &frame, Layout &r_out) {

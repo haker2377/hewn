@@ -138,6 +138,7 @@ func _probe() -> void:
 func _compatibility(scene: Node) -> void:
 	await _test_editor_api(scene)
 	await _test_extension_tools(scene)
+	await _test_uv_atlas(scene)
 	var magnet := godot_snap()
 	check(magnet != null, "3D snap shortcut found")
 	var arr := HewnArrayModifier.new()
@@ -323,6 +324,257 @@ func _test_extension_tools(scene: Node) -> void:
 	await frames(3)
 	check(not HewnEditor.activate_tool("TestInteractive"), "API: tool cleanup")
 	panel.free()
+
+
+func _test_uv_atlas(scene: Node) -> void:
+	var base := EditorInterface.get_base_control()
+	var canvas: Control = base.find_child("HewnUV", true, false).find_children("*", "HewnUVCanvas", true, false)[0]
+	var uv_key := func(code: Key, ctrl := false, alt := false):
+		var ev := InputEventKey.new()
+		ev.physical_keycode = code
+		ev.pressed = true
+		ev.ctrl_pressed = ctrl
+		ev.alt_pressed = alt
+		canvas.call("feed_input", ev)
+		await frames(1)
+	var mesh := HewnMesh3D.new()
+	scene.add_child(mesh)
+	mesh.owner = scene
+	mesh.shape = 1
+	await select_node(mesh)
+	await key(KEY_TAB)
+	await key(KEY_3)
+	mesh.select_all()
+	await frames(2)
+	await uv_key.call(KEY_U)
+	var menu: PopupMenu = canvas.find_child("HewnUVUMenu", true, false)
+	menu.hide()
+	var op := func(name: String):
+		for i in menu.item_count:
+			if menu.get_item_metadata(i) == name:
+				menu.id_pressed.emit(menu.get_item_id(i))
+				await frames(1)
+				return
+		check(false, "atlas: missing " + name)
+	var verify := func(label: String):
+		var data := mesh.get_mesh_data()
+		var result := true
+		var area := 0.0
+		var offset := 0
+		var q: PackedVector2Array = data.face_uvs
+		for size in data.face_sizes:
+			var s := 0.0
+			for i in size:
+				var p := q[offset+i]
+				result = result and p.is_finite() and p.x >= -0.001 and p.x <= 1.001 and p.y >= -0.001 and p.y <= 1.001
+				s += p.cross(q[offset+(i+1)%size])
+			result = result and s < -0.0000001
+			area -= s*0.5
+			offset += size
+		check(result and area < 1.001 and area > 0.02, "atlas: " + label + " area " + str(area))
+	var original := mesh.get_face_uvs(0)
+	await key(KEY_U)
+	await menu_pick("Automatic Unwrap")
+	verify.call("viewport")
+	await undo(mesh)
+	check(mesh.get_face_uvs(0) == original, "atlas: viewport undo")
+	for shape in [1, 3, 5, 7, 8, 12]:
+		mesh.shape = shape
+		mesh.select_all()
+		await frames(2)
+		await op.call("auto_unwrap")
+		verify.call("shape %d" % shape)
+		var sync := base.find_child("UVSyncSelection", true, false) as Button
+		sync.button_pressed = true
+		await frames(2)
+		await op.call("uv_problems")
+		check(mesh.get_selected_faces().is_empty(), "atlas: no UV problems on shape %d" % shape)
+		sync.button_pressed = false
+		await frames(2)
+	# Two coplanar faces. A seam, a sharp edge or an optional material
+	# boundary must separate them even with small-island merging enabled.
+	mesh.clear_mesh()
+	for x in 3:
+		mesh.add_vertex(Vector3(x, 0, 0))
+		mesh.add_vertex(Vector3(x, 1, 0))
+	mesh.add_face([0, 1, 3, 2])
+	mesh.add_face([2, 3, 5, 4], 1)
+	mesh.select_all()
+	await frames(2)
+	var separate := func():
+		return mesh.get_face_uvs(0)[3].distance_to(mesh.get_face_uvs(1)[0]) > 0.001
+	await op.call("smart_project")
+	check(not separate.call(), "atlas: continuous plane")
+	for seam in [true, false]:
+		mesh.set_edge_attributes(2, 3, seam, not seam, 0, 0)
+		await op.call("smart_project")
+		check(separate.call(), "atlas: split at marked edge")
+	mesh.set_edge_attributes(2, 3, false, false, 0, 0)
+	for split in [true, false]:
+		await op.call("smart_options")
+		var dialog: ConfirmationDialog = canvas.find_children("*", "ConfirmationDialog", true, false)[-1]
+		dialog.get_node("Options/materials").button_pressed = split
+		dialog.confirmed.emit()
+		dialog.hide()
+		await frames(2)
+		check(separate.call() == split, "atlas: split by material %s" % split)
+	mesh.shape = 3
+	var first := -1
+	var vertices := mesh.get_vertices()
+	for f in mesh.get_face_count():
+		var face := mesh.get_face(f)
+		for i in face.size():
+			var a := face[i]
+			var b := face[(i+1)%face.size()]
+			if face.size() != 4:
+				mesh.set_edge_attributes(a, b, true, false, 0, 0)
+			elif first < 0 and not is_equal_approx(vertices[a].y, vertices[b].y):
+				first = a
+				mesh.set_edge_attributes(a, b, true, false, 0, 0)
+	mesh.select_all()
+	await frames(2)
+	for method in ["unwrap_conformal", "unwrap_angle", "unwrap_minstretch"]:
+		await op.call(method)
+		var ends := PackedVector2Array()
+		var error := 0.0
+		for f in mesh.get_face_count():
+			var face := mesh.get_face(f)
+			var q := mesh.get_face_uvs(f)
+			if face.size() == 4:
+				if face.has(first):
+					ends.append(q[face.find(first)])
+				for i in 4:
+					var v := vertices[face[i]].distance_to(vertices[face[(i+1)%4]])
+					error = maxf(error, absf(q[i].distance_to(q[(i+1)%4])/v-1.0))
+		check(ends.size() == 2 and ends[0].distance_to(ends[1]) > 2.9 and error < 0.005, "atlas: " + method + " cylinder seam")
+	await op.call("auto_unwrap")
+	await uv_key.call(KEY_A)
+	await uv_key.call(KEY_P)
+	check(mesh.get_state().has("uv_pins"), "atlas: pin")
+	var initial := mesh.get_face_uvs(0)
+	await uv_key.call(KEY_P, true)
+	check(initial == mesh.get_face_uvs(0), "atlas: packing keeps pinned corners")
+	await uv_key.call(KEY_P, false, true)
+	check(not mesh.get_state().has("uv_pins"), "atlas: unpin")
+	await undo(mesh)
+	check(mesh.get_state().has("uv_pins"), "atlas: undo unpin")
+	var header := base.find_child("HewnUVHeader", true, false)
+	var channel: OptionButton
+	for option in header.find_children("*", "OptionButton", true, false):
+		if option.item_count == 2 and option.get_item_text(1) == "UV2":
+			channel = option
+	check(channel != null, "atlas: channel selector")
+	if channel:
+		channel.item_selected.emit(1)
+		await uv_key.call(KEY_A)
+		await op.call("auto_unwrap")
+		await uv_key.call(KEY_P)
+		check(mesh.get_state().uv_pins[1] == 3 and mesh.get_face_uvs(0) == initial, "atlas: separate UV2 pins")
+		await uv_key.call(KEY_P, false, true)
+		check(mesh.get_state().uv_pins[1] == 1, "atlas: clearing UV2 keeps UV1 pins")
+		channel.item_selected.emit(0)
+	await uv_key.call(KEY_A)
+	await uv_key.call(KEY_P, false, true)
+	await uv_key.call(KEY_P, true)
+	var panel := canvas.find_child("UVPackPanel", true, false)
+	for option in ["UVPackContour", "UVPackQuarter", "UVPackMarginPixels"]:
+		var toggle := panel.find_child(option, true, false) as CheckBox
+		toggle.button_pressed = true
+		await frames(2)
+		verify.call(option)
+		toggle.button_pressed = false
+		await frames(2)
+	if channel:
+		# Flat ring with a disconnected square small enough to fit inside.
+		mesh.clear_mesh()
+		var coords := PackedVector2Array()
+		for width in [1.0, 0.6, 0.25]:
+			for dir in [Vector2.ZERO, Vector2.DOWN, Vector2.ONE, Vector2.RIGHT]:
+				var p: Vector2 = width * (dir - Vector2(0.5, 0.5))
+				coords.append(p)
+				mesh.add_vertex(Vector3(p.x, p.y, 0.0))
+		for i in 4:
+			var j := (i+1)%4
+			mesh.add_face([i, j, j+4, i+4])
+		mesh.add_face([8, 9, 10, 11])
+		for f in 5:
+			var corners := PackedVector2Array()
+			for i in mesh.get_face(f):
+				corners.append(coords[i])
+			mesh.set_face_uv2(f, corners)
+		mesh.select_all()
+		channel.item_selected.emit(1)
+		await frames(2)
+		await uv_key.call(KEY_A)
+		await uv_key.call(KEY_P, true)
+		var contour := panel.find_child("UVPackContour", true, false) as CheckBox
+		contour.button_pressed = true
+		await frames(2)
+		var inner := Rect2(mesh.get_face_uv2(0)[2], Vector2.ZERO)
+		for f in 4:
+			inner = inner.expand(mesh.get_face_uv2(f)[2])
+		var fits := true
+		for point in mesh.get_face_uv2(4):
+			fits = fits and inner.has_point(point)
+		check(fits, "atlas: nesting inside a hole")
+		var pixels := panel.find_child("UVPackMarginPixels", true, false) as CheckBox
+		pixels.button_pressed = true
+		await frames(2)
+		var packed := mesh.get_face_uv2(4)
+		var margin := panel.find_child("UVPackMargin", true, false) as SpinBox
+		margin.value = 256
+		await frames(2)
+		check(mesh.get_face_uv2(4) == packed, "atlas: impossible margin retains previous result")
+		margin.value = 4
+		await frames(2)
+		pixels.button_pressed = false
+		await frames(2)
+		contour.button_pressed = false
+		await frames(2)
+		var sync := base.find_child("UVSyncSelection", true, false) as Button
+		sync.button_pressed = true
+		await frames(2)
+		# Pin the opposite side of the ring, then pack just one face.
+		await key(KEY_1)
+		mesh.select_vertices([0])
+		await frames(2)
+		await uv_key.call(KEY_P)
+		await key(KEY_3)
+		mesh.select_faces([2])
+		await frames(2)
+		var opposite := mesh.get_face_uv2(2)
+		await uv_key.call(KEY_P, true)
+		check(mesh.get_selected_faces().has(2) and mesh.get_face_uv2(2) == opposite, "atlas: partial packing respects a remote pin")
+		mesh.select_all()
+		await frames(2)
+		await uv_key.call(KEY_P, false, true)
+		mesh.set_face_uv2(4, mesh.get_face_uv2(0))
+		await op.call("uv_problems")
+		check(mesh.get_selected_faces().has(0) and mesh.get_selected_faces().has(4), "atlas: select overlapping faces")
+		# Move one constrained UV vertex and keep the opposite corner fixed.
+		await key(KEY_1)
+		var quad := mesh.get_face(4)
+		mesh.select_vertices([quad[0],quad[2]])
+		await frames(2)
+		await uv_key.call(KEY_P)
+		mesh.select_vertices([quad[0]])
+		await frames(2)
+		var old := mesh.get_face_uv2(4)
+		await uv_key.call(KEY_G)
+		await uv_key.call(KEY_X)
+		await uv_key.call(KEY_1)
+		await uv_key.call(KEY_ENTER)
+		var changed := mesh.get_face_uv2(4)
+		check(old[2].is_equal_approx(changed[2]) and not old[0].is_equal_approx(changed[0]) and not old[1].is_equal_approx(changed[1]), "atlas: live pinned edit")
+		await undo(mesh)
+		check(mesh.get_face_uv2(4) == old, "atlas: undo live edit")
+		await key(KEY_3)
+		sync.button_pressed = false
+		channel.item_selected.emit(0)
+	await key(KEY_TAB)
+	EditorInterface.get_selection().clear()
+	mesh.queue_free()
+	await frames(3)
 
 
 func _probe_body(scene: Node) -> void:
