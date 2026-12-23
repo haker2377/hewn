@@ -3793,6 +3793,31 @@ func _test_hotspot_regressions() -> void:
 			var expected := sqrt(2.0) if span == N + 2 else 1.0
 			grid_ok = grid_ok and absf(uv[j].distance_to(uv[j - 1]) * N - expected) < 0.005
 	check(grid_ok, "hotspot: large conformal chart unrolls without stretching individual triangles")
+	var initial: PackedVector2Array = sheet.mesh_data.face_uvs
+	sheet.randomize_hotspots(PackedInt32Array(), false)
+	check(initial == sheet.mesh_data.face_uvs, "hotspot: unchanged large chart repeats exactly")
+	var moved := points.size() >> 1
+	sheet.set_vertex(moved, points[moved] + Vector3(0, 0, 0.02))
+	sheet.randomize_hotspots(PackedInt32Array(), false)
+	var edited: PackedVector2Array = sheet.mesh_data.face_uvs
+	var fresh := HewnMesh3D.new()
+	root.add_child(fresh)
+	fresh.mesh_data = sheet.mesh_data
+	fresh.hotspot_atlas = atlas
+	fresh.hotspot_seed = sheet.hotspot_seed
+	fresh.randomize_hotspots(PackedInt32Array(), false)
+	var reference: PackedVector2Array = fresh.mesh_data.face_uvs
+	var max_error := 0.0
+	for k in edited.size():
+		max_error = maxf(max_error, edited[k].distance_to(reference[k]))
+	check(edited != initial and max_error < 0.00001 and _hotspot_winding(sheet), "hotspot: local edit agrees with a fresh solve (%f)" % max_error)
+	fresh.free()
+	sheet.set_vertex(moved, points[moved])
+	sheet.randomize_hotspots(PackedInt32Array(), false)
+	var restored: PackedVector2Array = sheet.mesh_data.face_uvs
+	for k in restored.size():
+		max_error = maxf(max_error, restored[k].distance_to(initial[k]))
+	check(max_error < 0.00001, "hotspot: returning the vertex restores the chart (%f)" % max_error)
 	sheet.free()
 
 	var alt := HewnHotspotAtlas.new()

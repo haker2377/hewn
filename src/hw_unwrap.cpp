@@ -16,7 +16,7 @@ using godot::Vector2i;
 namespace hewn {
 namespace unwrap {
 
-bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout, bool p_interactive) {
+bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout, bool p_interactive, std::vector<double> *io_start) {
 	std::unordered_map<int, int> idx;
 	std::vector<int> verts;
 	for (int f : p_faces) {
@@ -222,8 +222,44 @@ bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout, bool
 		rr += res[i] * res[i];
 		bb += b[i] * b[i];
 	}
+	// A local edit usually changes only a few equations. Test the previous
+	// solution against the current system, with the current pins imposed.
+	if (io_start && io_start->size() == x.size() && !offsets.empty()) {
+		std::vector<double> prior = std::move(*io_start);
+		// Changing a pin can change the scale or orientation of the solution
+		// without changing the intrinsic layout. Match both pins first.
+		const double u = prior[2 * pa], v = prior[2 * pa + 1];
+		const double du = prior[2 * pb] - u, dv = prior[2 * pb + 1] - v;
+		const double length2 = du * du + dv * dv;
+		if (length2 > 1e-24 && (u != 0 || v != 0 || du != dab || dv != 0)) {
+			const double scale = dab / length2;
+			for (int i = 0; i < N; i++) {
+				const double a = prior[2 * i] - u, b0 = prior[2 * i + 1] - v;
+				prior[2 * i] = scale * (a * du + b0 * dv);
+				prior[2 * i + 1] = scale * (b0 * du - a * dv);
+			}
+		}
+		for (int k : { pa, pb }) {
+			prior[2 * k] = x[2 * k];
+			prior[2 * k + 1] = x[2 * k + 1];
+		}
+		apply(prior, ax, true);
+		double error = 0.0;
+		for (int i = 0; i < 2 * N; i++) {
+			ax[i] = b[i] - ax[i];
+			error += ax[i] * ax[i];
+		}
+		if (error < rr) {
+			x.swap(prior);
+			res.swap(ax);
+			p = res;
+			rr = error;
+		}
+	}
 	const int iters = std::min(20000, 8 * N + 200);
-	const double target = (offsets.empty() ? 1e-20 : 1e-12) * std::max(bb, 1e-30);
+	// Keep the same precision on repeated solves. A loose residual can
+	// leave visible drift in the low-frequency modes of a large island.
+	const double target = 1e-20 * std::max(bb, 1e-30);
 	for (int it = 0; it < iters && rr > target; it++) {
 		apply(p, ap, true);
 		double pap = 0.0;
@@ -268,7 +304,10 @@ bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout, bool
 			const int k = idx[v];
 			l.push_back(Vector2((float)(x[2 * k] * s), (float)(-x[2 * k + 1] * s))); // (V down)
 		}
-		r_layout[f] = l;
+		r_layout[f] = std::move(l);
+	}
+	if (io_start && !offsets.empty() && rr <= target) {
+		*io_start = std::move(x);
 	}
 	return true;
 }

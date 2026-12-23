@@ -57,6 +57,7 @@ private:
 	float hotspot_ppm = 0.0f; // (the editor's texture density, given with the last hotspotting: the automatic one uses it)
 	bool hs_running = false; // (hotspotting now: its own rebuild does not start another)
 	bool hs_pending = false;
+	hewn::HotspotStarts hs_starts;
 	uint64_t hs_shape_hash = 0; // (the shape the hotspots were made for)
 	uint64_t _hs_hash() const;
 	void _hotspot_auto_check();

@@ -4111,6 +4111,7 @@ int HewnMesh3D::_hotspot_apply(const std::vector<int> &p_faces, int p_force_atla
 	// every atlas' cells in one list (each with its atlas, its own number, its size in meters), each atlas' slot
 	std::vector<hewn::HotspotRect> rs;
 	hewn::HotspotOptions o;
+	o.starts = &hs_starts;
 	int force = -1;
 	for (int k = 0; k < hotspot_atlases.size(); k++) {
 		const Ref<HewnHotspotAtlas> at = hotspot_atlases[k];
@@ -4216,6 +4217,7 @@ int HewnMesh3D::get_face_hotspot_lock(int p_face) const {
 
 void HewnMesh3D::set_hotspot_atlases(const TypedArray<HewnHotspotAtlas> &p_atlases) {
 	hotspot_atlases = p_atlases;
+	if (hotspot_atlases.is_empty()) hs_starts.clear();
 }
 
 void HewnMesh3D::set_hotspot_atlas(const Ref<HewnHotspotAtlas> &p_atlas) {
@@ -4223,6 +4225,7 @@ void HewnMesh3D::set_hotspot_atlas(const Ref<HewnHotspotAtlas> &p_atlas) {
 	if (p_atlas.is_null()) {
 		if (!hotspot_atlases.is_empty()) {
 			hotspot_atlases.remove_at(0);
+			if (hotspot_atlases.is_empty()) hs_starts.clear();
 		}
 		return;
 	}

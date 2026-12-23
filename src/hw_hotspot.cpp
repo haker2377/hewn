@@ -279,7 +279,7 @@ void split_chart(const Mesh &m, const std::vector<int> &faces, const std::vector
 
 // Irregular bent patches: solve in world units on a compact triangulation.
 // Keep the original projection if the solve collapses or flips a triangle.
-void lay_conformal(const Mesh &m, Piece &piece, const Basis &basis) {
+void lay_conformal(const Mesh &m, Piece &piece, const Basis &basis, HotspotStarts *previous, HotspotStarts &next) {
 	Mesh patch;
 	std::unordered_map<int, int> index;
 	const Vector3 origin = m.pos[m.faces[piece.faces.front()].v.front()];
@@ -309,7 +309,21 @@ void lay_conformal(const Mesh &m, Piece &piece, const Basis &basis) {
 	std::vector<int> ids(patch.faces.size());
 	std::iota(ids.begin(), ids.end(), 0);
 	unwrap::Layout layout;
-	if (!unwrap::lscm(patch, ids, layout, true)) {
+	std::vector<double> *start = nullptr;
+	if (previous && patch.pos.size() >= 256) {
+		uint64_t key = (uint64_t)piece.faces.front();
+		for (const Face &tri : patch.faces) {
+			for (int v : tri.v) {
+				key = (key ^ (uint64_t)v) * 1099511628211ull;
+			}
+		}
+		start = &next[key];
+		auto it = previous->find(key);
+		if (it != previous->end()) {
+			*start = std::move(it->second);
+		}
+	}
+	if (!unwrap::lscm(patch, ids, layout, true, start)) {
 		return;
 	}
 	// Align the solver's arbitrary rotation with the projected surface.
@@ -1153,6 +1167,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 	auto kind_of = [&](float y) {
 		return std::fabs(y) < 1e-7f || std::fabs(y) + 1e-7f < vertical ? 1 : (y > 0 ? 2 : 3);
 	};
+	HotspotStarts new_starts;
 	std::vector<Piece> pieces;
 	std::vector<std::vector<int>> pending;
 	for (auto &kv : by_root) {
@@ -1448,7 +1463,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 		}
 		if (!P.strip) {
 			if (!P.round && flatness < 0.99999f) {
-				lay_conformal(m, P, p_xf.basis);
+				lay_conformal(m, P, p_xf.basis, o.starts, new_starts);
 			}
 			if (!valid_chart(m, P, p_xf)) {
 				if (P.faces.size() > 1) {
@@ -1458,6 +1473,9 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			}
 		}
 		pieces.push_back(std::move(P));
+	}
+	if (o.starts) {
+		*o.starts = std::move(new_starts);
 	}
 	// sizes: in meters (the texture's size in the world), or each piece against the largest one and each rectangle
 	// against the largest rectangle (the same look at any scale)

@@ -31,7 +31,11 @@ struct HotspotRect {
 	godot::Vector2 meters; // (its size in the world, from its atlas' pixels per meter; 0: from the options' texture size)
 };
 
+// One previous solve per large chart, owned by its mesh and never serialized.
+using HotspotStarts = std::unordered_map<uint64_t, std::vector<double>>;
+
 struct HotspotOptions {
+	HotspotStarts *starts = nullptr;
 	bool islands = true; // flat pieces of joined faces as one, not each face on its own ("Combine Faces")
 	bool turn = true; // a rectangle may lie turned a quarter (not the "upwards" ones)
 	float weight = 0.1f; // 0: the shape matters, 1: the size
