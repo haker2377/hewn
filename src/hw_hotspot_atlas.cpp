@@ -151,6 +151,11 @@ void HewnHotspotAtlas::set_cell_value(int p_cell, const String &p_key, const Var
 	ERR_FAIL_INDEX(p_cell, (int)cells.size());
 	_fit_arrays();
 	Dictionary d = Dictionary(extras[p_cell]).duplicate();
+	// Explicit reflection settings use independent axes. Untouched atlases
+	// keep their original seeded orientation until the settings are edited.
+	if ((p_key == "mirror" || p_key == "mirror_v") && !d.has("half_turn")) {
+		d["half_turn"] = 0;
+	}
 	d[p_key] = p_value;
 	extras[p_cell] = d;
 	emit_changed();
@@ -547,6 +552,8 @@ std::vector<hewn::HotspotRect> HewnHotspotAtlas::get_rects() const {
 		h.side = (int)get_cell_value(c, "side", 0);
 		h.weight = (float)(double)get_cell_value(c, "weight", 1.0);
 		h.turn = (int)get_cell_value(c, "turn", 0);
+		h.half_turn = (int)get_cell_value(c, "half_turn", -1);
+		h.mirror_v = (bool)get_cell_value(c, "mirror_v", false);
 		h.mirror = (bool)get_cell_value(c, "mirror", false);
 		h.radial = (bool)get_cell_value(c, "radial", false);
 		h.min_size = (float)(double)get_cell_value(c, "min_size", 0.0);

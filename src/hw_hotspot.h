@@ -22,7 +22,9 @@ struct HotspotRect {
 	int side = 0; // 0 any, 1 outside, 2 inside, 3 the sides of an opening
 	float weight = 1.0f; // (how often among the ones that fit as well)
 	int turn = 0; // 0 by its orientation, 1 never, 2 a quarter turn allowed
-	bool mirror = false; // (mirrored now and then: another look)
+	int half_turn = 0; // -1 legacy automatic, 0 automatic, 1 never, 2 allowed
+	bool mirror = false; // horizontal (U)
+	bool mirror_v = false;
 	bool radial = false; // (a round cell: a circle / an oval in its rectangle - for round pieces only, and they get these)
 	float min_size = 0.0f, max_size = 0.0f; // (meters, the piece's longer side; 0: no limit)
 	godot::Vector2 padding; // (0..1 of the image: kept off the cell's edges)

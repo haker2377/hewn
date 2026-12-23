@@ -3500,6 +3500,30 @@ func _hotspot_tab_test() -> void:
 	# the atlas panel: the atlas as a resource field, the one picked in the mesh's list
 	var ppk: EditorResourcePicker = EditorInterface.get_base_control().find_child("HotspotPanelAtlas", true, false)
 	check(ppk != null and ppk.edited_resource == at, "Hotspot Atlas panel: its atlas field shows the mesh's atlas")
+	var cells := atlas_panel.find_child("HotspotCellList", true, false) as Tree
+	var quarter := atlas_panel.find_child("HotspotCellTurn", true, false) as OptionButton
+	var half_turn := atlas_panel.find_child("HotspotCellHalfTurn", true, false) as OptionButton
+	var mirror_u := atlas_panel.find_child("HotspotCellMirrorU", true, false) as CheckBox
+	var mirror_v := atlas_panel.find_child("HotspotCellMirrorV", true, false) as CheckBox
+	check(cells and quarter and half_turn and mirror_u and mirror_v, "Hotspot tab: orientation controls")
+	if cells and quarter and half_turn and mirror_u and mirror_v:
+		cells.deselect_all()
+		var first := cells.get_root().get_child(0)
+		first.select(1)
+		cells.multi_selected.emit(first, 1, true)
+		await frames(2)
+		quarter.item_selected.emit(1)
+		half_turn.item_selected.emit(2)
+		mirror_v.button_pressed = true
+		await frames(2)
+		check(at.get_cell_value(0, "turn", 0) == 1 and at.get_cell_value(0, "half_turn", 0) == 2 and
+				at.get_cell_value(0, "mirror_v", false) and not mirror_u.button_pressed and not at.get_cell_value(1, "mirror_v", false),
+				"Hotspot tab: independent rotations and reflections on the selected cell")
+		await undo(at)
+		check(not mirror_v.button_pressed and half_turn.selected == 2, "Hotspot tab: undo vertical reflection only")
+		await undo(at)
+		await undo(at)
+		check(half_turn.selected == 0 and quarter.selected == 0, "Hotspot tab: undo rotation settings")
 	var slope: SpinBox = tab.find_child("HotspotFloorAngle", true, false)
 	check(slope != null and slope.value == 10.0, "Hotspot tab: floor and ceiling slope defaults to 10 degrees")
 	if slope:

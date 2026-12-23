@@ -990,6 +990,34 @@ bool split_steps(const Mesh &m, const std::vector<int> &faces, const Basis &basi
 	return true;
 }
 
+// Axis bits are in texture space, after the optional quarter turn.
+enum CellFlip { FLIP_U = 1, FLIP_V = 2, HALF_TURN = FLIP_U | FLIP_V };
+
+int cell_flip(const HotspotRect &cell, uint32_t seed, bool strip, bool run) {
+	const uint32_t hash = (seed ^ 0x9E3779B9u) * 2654435761u;
+	const bool auto_half = cell.orient != 1 && cell.turn != 1 && !cell.tile && !strip;
+	if (cell.half_turn < 0 && !cell.mirror_v) {
+		// Keep the exact seeded assignments of existing atlases.
+		const bool mirror = cell.mirror && ((seed >> 13) & 1u) && !run;
+		const bool half = auto_half && !run && ((hash >> 17) & 1u);
+		return (mirror ? FLIP_U : 0) ^ (half ? HALF_TURN : 0);
+	}
+	// Choose one permitted transform. Two independent reflections could
+	// otherwise produce a half turn even when it is explicitly disabled.
+	int choices[4] = {};
+	int count = 1;
+	if (cell.mirror) {
+		choices[count++] = FLIP_U;
+	}
+	if (cell.mirror_v) {
+		choices[count++] = FLIP_V;
+	}
+	if (cell.half_turn == 2 || (cell.half_turn <= 0 && auto_half)) {
+		choices[count++] = HALF_TURN;
+	}
+	return choices[(uint64_t(hash) * count) >> 32];
+}
+
 // Match the ends of tiling pieces after their rotations are known.
 // Keep the scale and only change orientation when the cell permits it.
 struct Tile {
@@ -998,6 +1026,26 @@ struct Tile {
 	bool mirror = false;
 	bool rotate = false;
 	bool upright = false;
+	int initial = 0;
+	bool mirror_v = false;
+	int half_turn = 0;
+
+	bool legacy() const { return half_turn < 0 && !mirror_v; }
+
+	bool allows(int sign, bool flip) const {
+		if (legacy()) {
+			return !flip || sign > 0 || rotate;
+		}
+		// Check the resulting orientation, including earlier joins in the chain.
+		const int along = axis == 1 ? FLIP_U : FLIP_V;
+		const int final_flip = initial ^ (sign < 0 ? along : 0) ^ (flip ? HALF_TURN ^ along : 0);
+		switch (final_flip) {
+			case FLIP_U: return mirror;
+			case FLIP_V: return mirror_v;
+			case HALF_TURN: return half_turn == 2 || (half_turn <= 0 && rotate && !upright);
+			default: return true;
+		}
+	}
 };
 
 void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<Tile> &tiles, bool seams) {
@@ -1062,8 +1110,8 @@ void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<T
 				}
 				const bool reverse = inside * other.interior > 0;
 				// Flipping both axes is a half turn. A single flip mirrors the artwork.
-				if ((tile.upright && (axis == 0 ? flip : reverse)) ||
-						(flip != reverse ? !tile.mirror : flip && !tile.rotate)) {
+				if (tile.legacy() && ((tile.upright && (axis == 0 ? flip : reverse)) ||
+						(flip != reverse ? !tile.mirror : flip && !tile.rotate))) {
 					continue;
 				}
 				const int sign = reverse ? -1 : 1;
@@ -1090,7 +1138,7 @@ void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<T
 			if (!visited[link.to]) {
 				const bool next_flip = bool(flip[from]) != link.flip;
 				const int next_sign = sign[from] * link.sign;
-				if (next_flip && next_sign < 0 && !tiles[link.to].rotate) {
+				if (!tiles[link.to].allows(next_sign, next_flip)) {
 					return;
 				}
 				visited[link.to] = true;
@@ -1717,20 +1765,17 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			continue;
 		}
 		const HotspotRect &R = (*rects)[c];
+		const uint32_t seed = run_from >= 0 ? pieces[runs[run][0]].seed : P.seed;
+		const int flip = cell_flip(R, seed, P.strip, run_from >= 0);
 		if (R.tile == 1 || R.tile == 2) {
 			tiles[pi] = { R.tile, R.r.get_center()[2 - R.tile], R.mirror,
-				may_rotate(R, o), R.orient == 1 };
+				may_rotate(R, o), R.orient == 1, flip, R.mirror_v, R.half_turn };
 		}
 		// (kept off the cell's edges by its padding)
 		Rect2 rr = R.r;
 		const Vector2 pad = R.padding.min(rr.size * 0.45f);
 		rr.position += pad;
 		rr.size -= pad * 2.0f;
-		const bool mirrored = R.mirror && ((P.seed >> 13) & 1u) && run_from < 0.0f; // (a run round corners: never)
-		// another look each Randomise: a cell that may lie any way round (not upwards, not repeating, not a band's) half
-		// turned now and then
-		const uint32_t hr = (P.seed ^ 0x9E3779B9u) * 2654435761u;
-		const bool half = R.orient != 1 && R.turn != 1 && R.tile == 0 && !P.strip && run_from < 0.0f && ((hr >> 17) & 1u);
 		// UV units per pixel differ between axes on a rectangular image or
 		// with non-uniform material UV scale. Sizes include the image aspect.
 		const float uv_ratio = R.tile && sizes[c].x > 0 && sizes[c].y > 0 && R.r.size.x > 0 && R.r.size.y > 0 ?
@@ -1750,21 +1795,23 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 					s = Vector2(s.y, 1.0f - s.x);
 					std::swap(lu, lv);
 				}
-				if (half) {
-					s = Vector2(1.0f, 1.0f) - s;
-				}
-				if (mirrored) {
+				if (flip & FLIP_U) {
 					s.x = 1.0f - s.x;
+				}
+				if (flip & FLIP_V) {
+					s.y = 1.0f - s.y;
 				}
 				Vector2 uv = rr.position + s * rr.size;
 				if (R.tile == 1) {
 					// repeats along U: the height fills the strip, the length goes on at the same scale
 					const float k = rr.size.y * uv_ratio / std::max(1e-6f, lv);
-					uv.x = rr.position.x + (s.x * lu + std::max(0.0f, run_from)) * k; // (in a run: from where the last piece ended)
+					const float offset = run_from < 0 ? 0 : (flip & FLIP_U) ? -run_from - lu : run_from;
+					uv.x = rr.position.x + (s.x * lu + offset) * k; // (in a run: from where the last piece ended)
 				} else if (R.tile == 2) {
 					const float k = rr.size.x / (uv_ratio * std::max(1e-6f, lu));
 					// A quarter turn maps increasing wall distance to decreasing V.
-					uv.y = rr.position.y + (s.y * lv - (run_from >= 0 ? run_from + lv : 0.0f)) * k;
+					const float offset = run_from < 0 ? 0 : (flip & FLIP_V) ? run_from : -run_from - lv;
+					uv.y = rr.position.y + (s.y * lv + offset) * k;
 				}
 				F.uv[i] = uv;
 			}

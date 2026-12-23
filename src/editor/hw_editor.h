@@ -625,7 +625,9 @@ class HewnDock : public EditorDock {
 	void _on_hs_cell_value_bool(bool p_value, const String &p_key);
 	OptionButton *hs_cell_side = nullptr;
 	OptionButton *hs_cell_turn = nullptr;
+	OptionButton *hs_cell_half_turn = nullptr;
 	CheckBox *hs_cell_mirror = nullptr;
+	CheckBox *hs_cell_mirror_v = nullptr;
 	CheckBox *hs_cell_radial = nullptr;
 	SpinBox *hs_cell_weight = nullptr;
 	SpinBox *hs_cell_min = nullptr;

@@ -939,13 +939,23 @@ void HewnDock::build_hotspot_atlas_panel(Control *p_parent) {
 	hs_cell_side = goption("Sides", "side", { "Any", "Outside", "Inside", "Opening" },
 			"Which faces: any; outside (looking out of the object: the outer faces of walls); inside (a room's, the inner faces of walls); "
 			"the sides of an opening (a door's, a window's). Cells for a face's side first, then the ones for any");
-	hs_cell_turn = goption("Turn", "turn", { "By Orientation", "Never", "Allowed" },
+	hs_cell_turn = goption(String("90") + String::chr(0x00B0), "turn", { "By Orientation", "Never", "Allowed" },
 			"A quarter turn when it fits a face better: by its orientation (upwards: never), never, or allowed (upwards too)");
-	glabel("Mirror", "Now and then mirrored (another look of the same cell)");
-	hs_cell_mirror = memnew(CheckBox);
-	hs_cell_mirror->set_tooltip_text("Now and then mirrored (another look of the same cell)");
-	hs_cell_mirror->connect("toggled", callable_mp(this, &HewnDock::_on_hs_cell_value_bool).bind(String("mirror")));
-	g->add_child(hs_cell_mirror);
+	hs_cell_turn->set_name("HotspotCellTurn");
+	hs_cell_half_turn = goption(String("180") + String::chr(0x00B0), "half_turn", { "Auto", "Never", "Allowed" },
+			"Random half turn. Auto follows the original orientation and tiling rules.");
+	hs_cell_half_turn->set_name("HotspotCellHalfTurn");
+	auto mirror_option = [&](const char *label, const char *key, const char *name, const char *tip) {
+		glabel(label, tip);
+		CheckBox *box = memnew(CheckBox);
+		box->set_name(name);
+		box->set_tooltip_text(tip);
+		box->connect("toggled", callable_mp(this, &HewnDock::_on_hs_cell_value_bool).bind(String(key)));
+		g->add_child(box);
+		return box;
+	};
+	hs_cell_mirror = mirror_option("Mirror U", "mirror", "HotspotCellMirrorU", "Allow random horizontal reflection.");
+	hs_cell_mirror_v = mirror_option("Mirror V", "mirror_v", "HotspotCellMirrorV", "Allow random vertical reflection.");
 	glabel("Radial", "A round cell: a circle / an oval in its rectangle. Round faces (a cylinder's ends, discs) get these, other faces never");
 	hs_cell_radial = memnew(CheckBox);
 	hs_cell_radial->set_name("HotspotCellRadial");
@@ -1200,6 +1210,10 @@ void HewnDock::hs_refresh() {
 		hs_cell_side->select(cell ? (int)a->get_cell_value(hs_cell, "side", 0) : 0);
 		hs_cell_turn->set_disabled(!cell);
 		hs_cell_turn->select(cell ? (int)a->get_cell_value(hs_cell, "turn", 0) : 0);
+		hs_cell_half_turn->set_disabled(!cell);
+		hs_cell_half_turn->select(cell ? (int)a->get_cell_value(hs_cell, "half_turn", 0) : 0);
+		hs_cell_mirror_v->set_disabled(!cell);
+		hs_cell_mirror_v->set_pressed_no_signal(cell && (bool)a->get_cell_value(hs_cell, "mirror_v", false));
 		hs_cell_mirror->set_disabled(!cell);
 		hs_cell_mirror->set_pressed_no_signal(cell && (bool)a->get_cell_value(hs_cell, "mirror", false));
 		hs_cell_radial->set_disabled(!cell);

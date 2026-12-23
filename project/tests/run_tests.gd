@@ -4061,6 +4061,50 @@ func _test_hotspot_matching() -> void:
 			if absf(panel.get_vertex(vertices[j]).x - panel.get_vertex(vertices[j - 1]).x) > 1.0:
 				aligned = aligned and absf(uv[j].x - uv[j - 1].x) > 0.5
 	check(aligned, "hotspot: a 12 percent longer side keeps its orientation")
+	# Compare the actual corner coordinates with all transforms disabled.
+	atlas.cells = [Rect2(0, 0, 1, 1)]
+	atlas.set_cell_value(0, "turn", 1)
+	atlas.set_cell_value(0, "half_turn", 1)
+	panel.randomize_hotspots(PackedInt32Array(), false)
+	var reference := panel.get_face_uvs(0)
+	for flags in range(8):
+		atlas.set_cell_value(0, "mirror", bool(flags & 1))
+		atlas.set_cell_value(0, "mirror_v", bool(flags & 2))
+		atlas.set_cell_value(0, "half_turn", 2 if flags & 4 else 1)
+		var observed := 0
+		for seed_value in range(64):
+			panel.hotspot_seed = seed_value
+			panel.randomize_hotspots(PackedInt32Array(), false)
+			var uv := panel.get_face_uvs(0)
+			var matched := false
+			for transform_id in range(4):
+				var same := true
+				for corner in reference.size():
+					var expected := reference[corner]
+					if transform_id & 1:
+						expected.x = 1.0 - expected.x
+					if transform_id & 2:
+						expected.y = 1.0 - expected.y
+					same = same and expected.is_equal_approx(uv[corner])
+				if same:
+					observed |= 1 << transform_id
+					matched = true
+			if not matched:
+				observed |= 16
+		check(observed == (1 | (flags << 1)), "hotspot: independent reflections and half turn %d (got %d)" % [flags, observed])
+	# A saved cell with the original horizontal mirror flag keeps its seeded UVs.
+	atlas.set_extras([{"turn": 1, "mirror": true}])
+	var legacy_ok := true
+	for seed_value in range(16):
+		panel.hotspot_seed = seed_value
+		panel.randomize_hotspots(PackedInt32Array(), false)
+		var uv := panel.get_face_uvs(0)
+		for corner in reference.size():
+			var expected := reference[corner]
+			if (seed_value * 40503) & (1 << 13):
+				expected.x = 1.0 - expected.x
+			legacy_ok = legacy_ok and expected.is_equal_approx(uv[corner])
+	check(legacy_ok, "hotspot: old mirror settings keep their seeded UVs")
 	panel.free()
 
 
@@ -4445,6 +4489,14 @@ func _test_hotspot_round_corners() -> void:
 		b.randomize_hotspots(PackedInt32Array(), false)
 		continuous = continuous and corners.call(b)[0] == 3
 	check(continuous, "hotspot: rotated V band around four short walls has one seam")
+	for c in vertical.get_cell_count():
+		vertical.set_cell_value(c, "mirror_v", true)
+		vertical.set_cell_value(c, "half_turn", 2)
+	for seed_value in range(24):
+		b.hotspot_seed = seed_value
+		b.randomize_hotspots(PackedInt32Array(), false)
+		continuous = continuous and corners.call(b)[0] == 3
+	check(continuous, "hotspot: reflected or reversed V band keeps one seam")
 	b.set_shape_param("height", 10.0)
 	b.randomize_hotspots(PackedInt32Array(), false)
 	check(corners.call(b)[0] == 3, "hotspot: square wall run favours continuous V repeats")

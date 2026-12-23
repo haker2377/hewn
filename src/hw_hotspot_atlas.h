@@ -37,7 +37,7 @@ private:
 	PackedInt32Array tilings;
 	PackedInt32Array enabled; // (0: the cell left out of hotspotting)
 	PackedFloat32Array scales; // (each cell's pixels per meter times this)
-	TypedArray<Dictionary> extras; // (each cell's other settings: side, weight, turn, mirror, min_size, max_size, padding)
+	TypedArray<Dictionary> extras; // (each cell's other settings: side, weight, turn, half_turn, mirror, mirror_v, min_size, max_size, padding)
 	float pixels_per_meter = 0.0f; // (old: not used - the pixels per meter are the project's, World UV's)
 
 	void _fit_arrays();
@@ -86,7 +86,7 @@ public:
 	};
 	void set_extras(const TypedArray<Dictionary> &p_values);
 	TypedArray<Dictionary> get_extras() const { return extras; }
-	// the other settings of a cell: "side", "weight" (1), "turn", "mirror", "min_size" / "max_size" (meters, 0: no
+	// the other settings of a cell: "side", "weight" (1), "turn", "half_turn", "mirror", "mirror_v", "min_size" / "max_size" (meters, 0: no
 	// limit), "padding" (pixels)
 	Variant get_cell_value(int p_cell, const String &p_key, const Variant &p_default = Variant()) const;
 	void set_cell_value(int p_cell, const String &p_key, const Variant &p_value);
