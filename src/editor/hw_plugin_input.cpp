@@ -1,3 +1,4 @@
+#include "hw_api.h"
 // Hewn editor - the view's input: clicks, keys, arrows, the right button.
 
 #include "hw_plugin_impl.h"
@@ -76,6 +77,9 @@ static int hovered_hotspot(const std::vector<HewnMesh3D *> &meshes, const Ref<He
 }
 
 int32_t HewnEditorPlugin::_forward_3d_gui_input(Camera3D *p_camera, const Ref<InputEvent> &p_event) {
+	if (hw_api::input(p_camera, p_event)) {
+		return AFTER_GUI_INPUT_STOP;
+	}
 	{
 		Ref<InputEventMouseMotion> motion = p_event;
 		if (motion.is_valid() && dock && dock->hs_canvas && dock->hs_canvas->is_visible_in_tree()) {

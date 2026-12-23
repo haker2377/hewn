@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HewnScriptModifier" inherits="HewnModifier">
+	<brief_description>Non-destructive mesh modifier implemented by a tool script.</brief_description>
+	<description>Extend this resource in an [code]@tool[/code] script and add it to the modifiers of a [HewnMesh3D]. Call [method Resource.emit_changed] in exported parameter setters. Like other heavy modifiers, this modifier can be deferred during interactive transforms.</description>
+	<methods>
+		<method name="_apply_mesh" qualifiers="virtual const">
+			<return type="bool" />
+			<param index="0" name="mesh" type="HewnMesh3D" />
+			<description>Edit the temporary local geometry produced by previous modifiers. Return true to accept the result or false to reject it. The temporary node belongs to Hewn. Do not retain, free or parent it. Run synchronously without scene or resource changes.</description>
+		</method>
+	</methods>
+</class>

@@ -1,3 +1,4 @@
+#include "hw_script_modifier.h"
 #include "hw_api.h"
 // Menus: right-click context menu per element mode, X delete menu, P separate, M merge,
 // mirror; and the "value" modal operations (vertex bevel, push/pull, shrink/fatten, shear, offset edge slide).
@@ -178,7 +179,8 @@ std::vector<std::pair<String, String>> HewnEditorPlugin::object_menu_items() {
 		for (int64_t i = 0; i < mods.size(); i++) {
 			const Ref<HewnModifier> md = mods[i];
 			if (md.is_valid()) {
-				mod_items.push_back({ vformat("%d. %s", (int)i + 1, T(md->get_kind_name())), "apply_modifier:" + itos(i) });
+				auto script = Object::cast_to<HewnScriptModifier>(md.ptr());
+				mod_items.push_back({ vformat("%d. %s", (int)i + 1, script ? script->display_name() : T(md->get_kind_name())), "apply_modifier:" + itos(i) });
 			}
 		}
 	}

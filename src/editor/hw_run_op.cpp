@@ -965,6 +965,7 @@ void HewnEditorPlugin::run_op(const String &p_op) {
 		const Dictionary before = n->get_state();
 		const TypedArray<Material> old_mats = n->get_materials();
 		n->apply_modifier(idx);
+		if (n->get_modifiers().size() == mods.size()) return;
 		ur->create_action("Hewn: Apply Modifier", UndoRedo::MERGE_DISABLE, n);
 		ur->add_do_method(n, "set_materials", n->get_materials());
 		ur->add_undo_method(n, "set_materials", old_mats);
@@ -986,7 +987,9 @@ void HewnEditorPlugin::run_op(const String &p_op) {
 			const Ref<HewnFractureModifier> fm = mods[i];
 			if (fm.is_valid() && fm->is_enabled()) {
 				// (broken into pieces: a mesh of its own each)
-				_pieces_as_objects(n, n->evaluated_mesh(), TypedArray<HewnModifier>());
+				bool complete;
+				const hewn::Mesh result = n->evaluated_mesh(&complete);
+				if (complete) _pieces_as_objects(n, result, TypedArray<HewnModifier>());
 				return;
 			}
 		}
@@ -998,8 +1001,10 @@ void HewnEditorPlugin::run_op(const String &p_op) {
 			TypedArray<HewnModifier> rest = mods.duplicate();
 			rest.remove_at(rest.size() - 1);
 			n->set_modifiers(rest);
-			const hewn::Mesh base = n->evaluated_mesh();
+			bool complete;
+			const hewn::Mesh base = n->evaluated_mesh(&complete);
 			n->set_modifiers(mods);
+			if (!complete) return;
 			const std::vector<Transform3D> copies = last->copies(base, n);
 			ur->create_action("Hewn: Apply Modifiers (Objects)", UndoRedo::MERGE_DISABLE, root);
 			for (size_t k = 0; k < copies.size(); k++) {
@@ -1025,6 +1030,7 @@ void HewnEditorPlugin::run_op(const String &p_op) {
 		}
 		const TypedArray<Material> old_mats = n->get_materials();
 		n->apply_modifiers();
+		if (!n->get_modifiers().is_empty()) return;
 		ur->create_action("Hewn: Apply Modifiers", UndoRedo::MERGE_DISABLE, n);
 		ur->add_do_method(n, "set_materials", n->get_materials());
 		ur->add_undo_method(n, "set_materials", old_mats);

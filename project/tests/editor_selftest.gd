@@ -137,6 +137,7 @@ func _probe() -> void:
 # HW_SELFTEST=compat exercises editor integration without screen coordinates.
 func _compatibility(scene: Node) -> void:
 	await _test_editor_api(scene)
+	await _test_extension_tools(scene)
 	var magnet := godot_snap()
 	check(magnet != null, "3D snap shortcut found")
 	var arr := HewnArrayModifier.new()
@@ -257,6 +258,71 @@ func _test_editor_api(scene: Node) -> void:
 	b.free()
 	a.queue_free()
 	await frames(3)
+
+
+class TestModifier extends HewnScriptModifier:
+	var accept := true
+
+	func _apply_mesh(mesh: HewnMesh3D) -> bool:
+		mesh.extrude_faces([0], 0.25)
+		return accept or mesh.get_face_count() > 10
+
+
+func _test_extension_tools(scene: Node) -> void:
+	var mesh := HewnMesh3D.new()
+	scene.add_child(mesh)
+	mesh.owner = scene
+	mesh.shape = 1
+	var mod := TestModifier.new()
+	mesh.add_modifier(mod)
+	check(mesh.get_face_count() == 6, "API: modifier preserves original")
+	mod.accept = false
+	mod.emit_changed()
+	mesh.apply_modifier(0)
+	mesh.apply_modifiers()
+	check(mesh.modifiers.size() == 1 and mesh.get_face_count() == 6, "API: rejected result preserves stack")
+	# The same resource rejects the first input but succeeds after the middle modifier.
+	mesh.add_modifier(TestModifier.new())
+	mesh.add_modifier(mod)
+	mesh.apply_modifiers()
+	check(mesh.modifiers.size() == 3 and mesh.get_face_count() == 6, "API: later success cannot hide earlier rejection")
+	var single: Array[HewnModifier] = [mod]
+	mesh.modifiers = single
+	mod.accept = true
+	mod.emit_changed()
+	mesh.apply_modifiers()
+	check(mesh.modifiers.is_empty() and mesh.get_face_count() == 10, "API: apply scripted topology change")
+	await select_node(mesh)
+	var panel := Label.new()
+	var events := []
+	var handler := func(_camera, event):
+		if event is InputEventKey and event.pressed:
+			events.append("input")
+			return true
+		return false
+	var opts := {"owner": mesh, "parameters": panel, "enter": func(): events.append("enter"), "exit": func(): events.append("exit")}
+	check(HewnEditor.register_tool("TestInteractive", handler, opts), "API: register interactive tool")
+	check(HewnEditor.activate_tool("TestInteractive") and panel.get_parent() != null, "API: tool parameters")
+	await key(KEY_F9)
+	check(events.has("input") and events.has("enter"), "API: tool input")
+	for i in 2:
+		HewnEditor.activate_tool("TestInteractive")
+		HewnEditor.begin_action("Preview")
+		HewnEditor.track_mesh(mesh)
+		mesh.extrude_faces([0], 0.1)
+		check(HewnEditor.reset_preview() and mesh.get_face_count() == 10, "API: reset preview")
+		mesh.extrude_faces([0], 0.2)
+		if i == 0:
+			await key(KEY_ESCAPE)
+		else:
+			EditorInterface.get_base_control().find_child("HewnTools", true, false).find_child("Tool0", true, false).pressed.emit()
+		check(mesh.get_face_count() == 10 and not panel.get_parent() and HewnEditor.get_active_tool().is_empty(), "API: cancel preview")
+	check(events.count("exit") == 2, "API: tool exit once per activation")
+	EditorInterface.get_selection().clear()
+	mesh.queue_free()
+	await frames(3)
+	check(not HewnEditor.activate_tool("TestInteractive"), "API: tool cleanup")
+	panel.free()
 
 
 func _probe_body(scene: Node) -> void:

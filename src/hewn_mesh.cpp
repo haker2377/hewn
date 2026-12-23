@@ -1,3 +1,4 @@
+#include "hw_script_modifier.h"
 #include "hewn_mesh.h"
 #include "hw_skin.h"
 #include <godot_cpp/classes/time.hpp>
@@ -1907,7 +1908,8 @@ bool HewnMesh3D::has_modifiers() const {
 	return false;
 }
 
-hewn::Mesh HewnMesh3D::evaluated_mesh() const {
+hewn::Mesh HewnMesh3D::evaluated_mesh(bool *r_complete) const {
+	if (r_complete) *r_complete = true;
 	csg_materials.clear();
 	hewn::Mesh m = data;
 	if (csg_model) {
@@ -1915,7 +1917,7 @@ hewn::Mesh HewnMesh3D::evaluated_mesh() const {
 	}
 	for (int64_t i = 0; i < modifiers.size(); i++) {
 		Ref<HewnModifier> mod = modifiers[i];
-		if (mod.is_valid() && mod->is_enabled() && !(interactive_light && mod->is_heavy())) {
+		if (mod.is_valid() && mod->is_enabled() && (r_complete || !(interactive_light && mod->is_heavy()))) {
 			if (HewnModifier::face_limit > 0) {
 				// (very many faces: left out until the editor has asked and been told yes)
 				const int64_t est = mod->estimate_faces((int64_t)m.faces.size(), m, this);
@@ -1924,10 +1926,15 @@ hewn::Mesh HewnMesh3D::evaluated_mesh() const {
 					HewnModifier::pending_mesh = get_instance_id();
 					HewnModifier::pending_modifier = mod->get_instance_id();
 					HewnModifier::pending_faces = est;
+					if (r_complete) *r_complete = false;
 					continue;
 				}
 			}
-			mod->apply(m, this);
+			if (auto script = Object::cast_to<HewnScriptModifier>(mod.ptr())) {
+				if (!script->try_apply(m) && r_complete) *r_complete = false;
+			} else {
+				mod->apply(m, this);
+			}
 		}
 	}
 	if (is_inside_tree() && (!HewnCutter3D::all.empty() || mesh_cutter_count > 0)) {
@@ -2748,7 +2755,11 @@ void HewnMesh3D::apply_modifier(int p_index) {
 	if (mod.is_valid()) {
 		hewn::Mesh m = data;
 		csg_materials.clear();
-		mod->apply(m, this);
+		if (auto script = Object::cast_to<HewnScriptModifier>(mod.ptr())) {
+			if (!script->try_apply(m)) return;
+		} else {
+			mod->apply(m, this);
+		}
 		data = m;
 		_bake_boolean_materials();
 	}
@@ -2764,7 +2775,10 @@ void HewnMesh3D::apply_modifiers() {
 	if (!has_modifiers()) {
 		return;
 	}
-	data = evaluated_mesh();
+	bool complete;
+	hewn::Mesh result = evaluated_mesh(&complete);
+	if (!complete) return;
+	data = std::move(result);
 	_bake_boolean_materials();
 	set_modifiers(TypedArray<HewnModifier>());
 	selection.clear();

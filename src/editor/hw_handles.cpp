@@ -1,3 +1,4 @@
+#include "hw_api.h"
 // Hewn editor - the move / rotate / scale handles, the drags along an axis or a plane, the drawing over the view.
 
 #include "hw_plugin_impl.h"
@@ -566,6 +567,7 @@ void HewnEditorPlugin::_forward_3d_force_draw_over_viewport(Control *p_overlay) 
 	}
 	_marks_begin(p_overlay);
 	_draw_over_viewport(p_overlay, cam);
+	hw_api::draw(cam, p_overlay);
 	_marks_end(p_overlay); // (the marks not drawn this time: hidden)
 }
 

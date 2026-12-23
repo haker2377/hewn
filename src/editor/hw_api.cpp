@@ -16,7 +16,11 @@ class HewnEditor : public Object {
 
 	using Plugin = HewnEditorPlugin;
 	Plugin *plugin = nullptr;
-	enum Kind { MENU, BUTTON, KEY_BINDING, TAB };
+	enum Kind { MENU, BUTTON, KEY_BINDING, TAB, TOOL };
+	int tool_id = 0;
+	uint64_t tool_mesh = 0;
+	String tool_mode;
+	bool switching = false;
 	struct Entry {
 		Kind kind;
 		String path, title;
@@ -25,11 +29,15 @@ class HewnEditor : public Object {
 		uint64_t control = 0;
 		uint64_t owner = 0;
 		Ref<Shortcut> shortcut;
+		uint64_t parameters = 0;
 	};
 	std::map<int, Entry> entries;
 	int serial = 1000000;
 	String action;
 	std::map<uint64_t, PackedByteArray> before;
+	// During a drag, restore the same snapshot repeatedly without decompressing
+	// the undo payload on each mouse motion.
+	std::map<uint64_t, Dictionary> preview;
 	uint64_t last_mesh = 0;
 	int last_tool = -1;
 	String last_mode;
@@ -50,6 +58,12 @@ class HewnEditor : public Object {
 	}
 
 	void invoke(int id) {
+		auto it = entries.find(id);
+		if (it != entries.end() && it->second.kind == TOOL) {
+			if (tool_id == id) deactivate_tool();
+			else activate_tool(it->second.title);
+			return;
+		}
 		run(id);
 	}
 
@@ -60,9 +74,10 @@ class HewnEditor : public Object {
 		}
 		Entry e = it->second;
 		if (matches(e, "visible") && matches(e, "enabled") && entries.count(id) && e.callback.is_valid()) {
+			int previous_tool = tool_id;
 			e.callback.call();
 			// A script error can return early. Never leave a partial edit for the next command.
-			if (!action.is_empty()) {
+			if (!action.is_empty() && (!tool_id || previous_tool == tool_id)) {
 				cancel_action();
 			}
 			return true;
@@ -75,7 +90,7 @@ class HewnEditor : public Object {
 		if (c && (c->get_parent() == plugin->dock->tabs || c->get_parent() == plugin->dock->tool_body)) {
 			c->get_parent()->remove_child(c);
 		}
-		if (c && e.kind == BUTTON) {
+		if (c && (e.kind == BUTTON || e.kind == TOOL)) {
 			c->queue_free();
 		}
 	}
@@ -89,6 +104,7 @@ class HewnEditor : public Object {
 	}
 
 	void remove(int id) {
+		if (id && id == tool_id) deactivate_tool();
 		auto it = entries.find(id);
 		if (it == entries.end()) {
 			return;
@@ -123,8 +139,9 @@ class HewnEditor : public Object {
 				dock->tabs->add_child(c);
 				dock->tabs->set_tab_title(dock->tabs->get_tab_idx_from_control(c), title);
 			}
-		} else if (e.kind == BUTTON) {
+		} else if (e.kind == BUTTON || e.kind == TOOL) {
 			Button *b = memnew(Button);
+			b->set_toggle_mode(e.kind == TOOL);
 			e.control = b->get_instance_id();
 			b->set_name(e.title);
 			Ref<Texture2D> icon = e.options.get("icon", Variant());
@@ -165,6 +182,12 @@ class HewnEditor : public Object {
 			}
 		}
 		e.options = e.options.duplicate();
+		if (e.kind == TOOL) {
+			if (auto panel = Object::cast_to<Control>(e.options.get("parameters", Variant()))) {
+				e.parameters = panel->get_instance_id();
+			}
+			e.options.erase("parameters");
+		}
 		entries.emplace(id, e);
 		if (plugin) {
 			mount(id);
@@ -226,6 +249,7 @@ public:
 
 	void attach(Plugin *p) {
 		if (plugin) {
+			deactivate_tool();
 			if (auto old = resolve(last_mesh)) {
 				old->disconnect("selection_restored", callable_mp(this, &HewnEditor::restored));
 			}
@@ -266,6 +290,119 @@ public:
 			menu->connect("id_pressed", handler);
 		}
 		populate(menu, title.ends_with(" Context Menu") ? String("Context") : title);
+	}
+
+	bool register_tool(String title, Callable input, Dictionary options) {
+		Control *panel = Object::cast_to<Control>(options.get("parameters", Variant()));
+		if (panel && panel->get_parent()) return false;
+		for (const char *name : { "enter", "exit", "draw" }) {
+			if (options.has(name) && options[name].get_type() != Variant::CALLABLE) return false;
+		}
+		return add({ TOOL, String(), title, input, options });
+	}
+
+	void unregister_tool(String title) { remove(find(TOOL, String(), title)); }
+	String get_active_tool() const { return tool_id ? entries.at(tool_id).title : String(); }
+	bool active() const { return tool_id != 0; }
+
+	void deactivate_tool() {
+		if (!tool_id) return;
+		const bool was_switching = switching;
+		switching = true;
+		Entry e = entries.at(tool_id);
+		tool_id = 0;
+		cancel_action();
+		if (auto button = Object::cast_to<Button>(resolve(e.control))) {
+			button->set_pressed_no_signal(false);
+		}
+		if (auto panel = Object::cast_to<Control>(resolve(e.parameters))) {
+			if (panel->get_parent() == plugin->dock->toolbar) {
+				plugin->dock->toolbar->remove_child(panel);
+			}
+		}
+		Callable exit = e.options.get("exit", Callable());
+		if (exit.is_valid()) exit.call();
+		if (plugin) plugin->update_overlays();
+		emit_signal("active_tool_changed", get_active_tool());
+		switching = was_switching;
+	}
+
+	bool activate_tool(String title) {
+		int id = find(TOOL, String(), title);
+		if (!plugin || !id || title.is_empty() || switching || (!tool_id && !action.is_empty())) return false;
+		if (id == tool_id) return true;
+		Entry e = entries.at(id);
+		if (!matches(e, "visible") || !matches(e, "enabled") || !e.callback.is_valid()) return false;
+		switching = true;
+		deactivate_tool();
+		if (plugin && action.is_empty()) plugin->select_tool(Plugin::TOOLCOL_SELECT);
+		switching = false;
+		if (!plugin || !action.is_empty() || !entries.count(id) || plugin->modal != Plugin::MODAL_NONE) return false;
+		tool_id = id;
+		tool_mesh = get_active_mesh() ? get_active_mesh()->get_instance_id() : 0;
+		tool_mode = get_mode();
+		if (auto button = Object::cast_to<Button>(resolve(e.control))) {
+			button->set_pressed_no_signal(true);
+		}
+		if (auto panel = Object::cast_to<Control>(resolve(e.parameters))) {
+			if (!panel->get_parent()) plugin->dock->toolbar->add_child(panel);
+		}
+		Callable enter = e.options.get("enter", Callable());
+		if (tool_id == id && enter.is_valid()) enter.call();
+		if (tool_id != id) return false;
+		plugin->update_overlays();
+		emit_signal("active_tool_changed", title);
+		return true;
+	}
+
+	bool check_tool() {
+		if (!tool_id) return false;
+		auto mesh = get_active_mesh();
+		if (!plugin || plugin->modal != Plugin::MODAL_NONE || tool_mode != get_mode() ||
+				tool_mesh != (mesh ? mesh->get_instance_id() : 0) || !entries.at(tool_id).callback.is_valid()) {
+			deactivate_tool();
+			return false;
+		}
+		return true;
+	}
+
+	bool input(Camera3D *camera, const Ref<InputEvent> &event) {
+		if (!check_tool()) return false;
+		Ref<InputEventKey> key = event;
+		if (key.is_valid() && key->is_pressed() &&
+				(key->get_keycode() == KEY_ESCAPE || key->get_physical_keycode() == KEY_ESCAPE)) {
+			deactivate_tool();
+			return true;
+		}
+		Callable handler = entries.at(tool_id).callback;
+		bool handled = handler.call(camera, event);
+		if (plugin) plugin->update_overlays();
+		// During a preview the native tools must not edit the temporary geometry.
+		return handled || (tool_id && !action.is_empty());
+	}
+
+	void draw(Camera3D *camera, Control *overlay) {
+		if (!tool_id) return;
+		Callable draw = entries.at(tool_id).options.get("draw", Callable());
+		if (draw.is_valid()) draw.call(camera, overlay);
+	}
+
+	void redraw() {
+		if (plugin) plugin->update_overlays();
+	}
+
+	bool reset_preview() {
+		if (!check_tool() || action.is_empty() || preview.empty()) return false;
+		const auto saved = preview;
+		for (const auto &[id, state] : saved) {
+			auto mesh = Object::cast_to<HewnMesh3D>(resolve(id));
+			if (!mesh || !in_scene(mesh)) {
+				deactivate_tool();
+				return false;
+			}
+			mesh->set_state(state);
+		}
+		return true;
 	}
 
 	bool add_menu_item(String path, String title, Callable callback, Dictionary options) {
@@ -351,7 +488,7 @@ public:
 		return plugin->mode == Plugin::MODE_OBJECT ? "object" : "edit";
 	}
 	int get_selection_mode() const { return plugin ? int(plugin->mode) : 0; }
-	int get_tool() const { return plugin ? plugin->active_tool() : -1; }
+	int get_tool() const { return tool_id ? tool_id : (plugin ? plugin->active_tool() : -1); }
 	HewnMesh3D *get_active_mesh() const { return plugin ? plugin->get_edited() : nullptr; }
 	TypedArray<HewnMesh3D> get_selected_meshes() const {
 		TypedArray<HewnMesh3D> meshes;
@@ -385,7 +522,7 @@ public:
 	}
 
 	bool begin_action(String name) {
-		if (!plugin || !action.is_empty() || name.is_empty() || plugin->modal != Plugin::MODAL_NONE) {
+		if (!plugin || switching || !action.is_empty() || name.is_empty() || plugin->modal != Plugin::MODAL_NONE) {
 			return false;
 		}
 		action = name;
@@ -401,12 +538,18 @@ public:
 		}
 		uint64_t id = mesh->get_instance_id();
 		if (!before.count(id)) {
-			before[id] = mesh->get_state_packed();
+			if (tool_id) {
+				preview[id] = mesh->get_state();
+				before[id] = HewnMesh3D::pack_state(preview.at(id));
+			} else {
+				before[id] = mesh->get_state_packed();
+			}
 		}
 		return true;
 	}
 	void cancel_action() {
 		if (action.is_empty()) return;
+		preview.clear();
 		auto saved = std::move(before);
 		before.clear();
 		action = String();
@@ -430,6 +573,7 @@ public:
 			auto packed = mesh->get_state_packed();
 			if (packed != state) after[id] = packed;
 		}
+		preview.clear();
 		String name = action;
 		action = String();
 		if (after.empty()) {
@@ -469,12 +613,13 @@ public:
 			refresh_pending = false;
 			plugin->selection_changed();
 		}
+		check_tool();
 		if (!entries.empty()) {
 			std::vector<int> buttons, stale;
 			for (const auto &[id, e] : entries) {
 				if (e.kind == TAB ? !resolve(e.control) : !e.callback.is_valid()) {
 					stale.push_back(id);
-				} else if (e.kind == BUTTON) {
+				} else if (e.kind == BUTTON || e.kind == TOOL) {
 					buttons.push_back(id);
 				}
 			}
@@ -484,7 +629,9 @@ public:
 				Entry e = entries.at(id);
 				bool visible = matches(e, "visible");
 				bool enabled = visible && matches(e, "enabled");
+				if (tool_id == id && !enabled) deactivate_tool();
 				if (auto b = Object::cast_to<Button>(resolve(e.control))) {
+					if (e.kind == TOOL) b->set_pressed_no_signal(tool_id == id);
 					b->set_visible(visible);
 					b->set_disabled(!enabled);
 				}
@@ -539,6 +686,14 @@ public:
 	}
 
 	static void _bind_methods() {
+		ClassDB::bind_method(D_METHOD("register_tool", "title", "input", "options"), &HewnEditor::register_tool, DEFVAL(Dictionary()));
+		ClassDB::bind_method(D_METHOD("unregister_tool", "title"), &HewnEditor::unregister_tool);
+		ClassDB::bind_method(D_METHOD("activate_tool", "title"), &HewnEditor::activate_tool);
+		ClassDB::bind_method(D_METHOD("deactivate_tool"), &HewnEditor::deactivate_tool);
+		ClassDB::bind_method(D_METHOD("get_active_tool"), &HewnEditor::get_active_tool);
+		ClassDB::bind_method(D_METHOD("redraw"), &HewnEditor::redraw);
+		ClassDB::bind_method(D_METHOD("reset_preview"), &HewnEditor::reset_preview);
+		ADD_SIGNAL(MethodInfo("active_tool_changed", PropertyInfo(Variant::STRING, "title")));
 		ClassDB::bind_method(D_METHOD("add_menu_item", "path", "title", "callback", "options"), &HewnEditor::add_menu_item, DEFVAL(Dictionary()));
 		ClassDB::bind_method(D_METHOD("remove_menu_item", "path", "title"), &HewnEditor::remove_menu_item);
 		ClassDB::bind_method(D_METHOD("add_tool_button", "title", "callback", "options"), &HewnEditor::add_tool_button, DEFVAL(Dictionary()));
@@ -588,6 +743,10 @@ void stop() {
 }
 void attach(HewnEditorPlugin *p) { api->attach(p); }
 void process() { api->process(); }
+bool active() { return api && api->active(); }
+void deactivate() { if (api) api->deactivate_tool(); }
+bool input(Camera3D *camera, const Ref<InputEvent> &event) { return api && api->input(camera, event); }
+void draw(Camera3D *camera, Control *overlay) { if (api) api->draw(camera, overlay); }
 void selection_changed() { if (api) api->dirty = true; }
 void context(PopupMenu *menu, const String &title) { api->context(menu, title); }
 bool shortcut(const Ref<InputEventKey> &key) { return api->shortcut(key); }

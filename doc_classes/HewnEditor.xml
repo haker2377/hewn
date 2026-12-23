@@ -65,7 +65,7 @@
 		</method>
 		<method name="get_tool">
 			<return type="int" />
-			<description>Return the current tool column index, or -1 when disabled.</description>
+			<description>Return the current tool index or -1 when disabled. Use get_active_tool for the registered tool name.</description>
 		</method>
 		<method name="get_active_mesh">
 			<return type="HewnMesh3D" />
@@ -114,7 +114,7 @@
 		<method name="begin_action">
 			<return type="bool" />
 			<param index="0" name="name" type="String" />
-			<description>Start a synchronous mesh edit. Nested actions are rejected. Always finish with commit_action or cancel_action.</description>
+			<description>Start a mesh edit. Interactive tools may keep it open across input events. Nested actions are rejected. Always finish with commit_action or cancel_action.</description>
 		</method>
 		<method name="track_mesh">
 			<return type="bool" />
@@ -128,6 +128,39 @@
 		<method name="commit_action">
 			<return type="bool" />
 			<description>Record all changed mesh states and selections as one undo step. Return false for empty or invalid actions.</description>
+		</method>
+		<method name="register_tool">
+			<return type="bool" />
+			<param index="0" name="title" type="String" />
+			<param index="1" name="input" type="Callable" />
+			<param index="2" name="options" type="Dictionary" default="{}" />
+			<description>Register a left toolbar tool. The input callback receives a Camera3D and InputEvent and returns true for handled events. In addition to add_tool_button options, pass enter and exit callbacks without arguments, a draw callback receiving Camera3D and Control, and an unparented parameters Control for the header. The caller owns that control.</description>
+		</method>
+		<method name="unregister_tool">
+			<return type="void" />
+			<param index="0" name="title" type="String" />
+			<description>Deactivate and remove a tool.</description>
+		</method>
+		<method name="activate_tool">
+			<return type="bool" />
+			<param index="0" name="title" type="String" />
+			<description>Activate a registered, visible and enabled tool.</description>
+		</method>
+		<method name="deactivate_tool">
+			<return type="void" />
+			<description>Cancel an unfinished preview and leave the active extension tool.</description>
+		</method>
+		<method name="get_active_tool">
+			<return type="String" />
+			<description>Return the registered tool name, or an empty string when no extension tool is active.</description>
+		</method>
+		<method name="redraw">
+			<return type="void" />
+			<description>Request a new draw of the viewport overlays, for example after a parameter changes.</description>
+		</method>
+		<method name="reset_preview">
+			<return type="bool" />
+			<description>Restore all tracked meshes to the start of the active tool edit while keeping the action open.</description>
 		</method>
 	</methods>
 	<signals>
@@ -158,6 +191,10 @@
 		<signal name="operation_finished">
 			<param index="0" name="name" type="String" />
 			<description>A history operation was recorded in the edited scene.</description>
+		</signal>
+		<signal name="active_tool_changed">
+			<param index="0" name="title" type="String" />
+			<description>Emitted on activating or leaving a registered tool. The title is empty on exit.</description>
 		</signal>
 	</signals>
 </class>

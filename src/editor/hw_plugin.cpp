@@ -705,6 +705,7 @@ void HewnEditorPlugin::_validate_edited() {
 }
 
 void HewnEditorPlugin::set_mode(int p_mode) {
+	hw_api::deactivate();
 	if (drag == DRAG_EXTRUDE) {
 		_finish_extrude_drag(false);
 	}
@@ -1090,7 +1091,7 @@ void HewnEditorPlugin::_layout_toolbar() {
 		if (col->get_size() != csize) {
 			col->set_size(csize);
 		}
-		const int at = active_tool();
+		const int at = hw_api::active() ? -1 : active_tool();
 		bool resized = false;
 		for (int i = 0; i < TOOLCOL_COUNT; i++) {
 			Button *b = dock->tool_buttons[i];

@@ -101,6 +101,7 @@ int HewnEditorPlugin::active_tool() const {
 }
 
 void HewnEditorPlugin::select_tool(int p_tool) {
+	hw_api::deactivate();
 	if ((p_tool >= TOOLCOL_TP_DRAW && p_tool <= TOOLCOL_TP_PICKER) || p_tool == TOOLCOL_TP_PENCIL) {
 		tp_line = false;
 		tp_tool = p_tool == TOOLCOL_TP_PENCIL ? 5 : p_tool - TOOLCOL_TP_DRAW;

@@ -1,3 +1,4 @@
+#include "hw_script_modifier.h"
 #include "hw_curve.h"
 #include "hw_building.h"
 #include "hw_cutter.h"
@@ -38,6 +39,7 @@ static void initialize_hewn(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(HewnRemeshModifier);
 		GDREGISTER_CLASS(HewnHotspotAtlas);
 		GDREGISTER_CLASS(HewnMesh3D);
+		GDREGISTER_CLASS(HewnScriptModifier);
 		GDREGISTER_CLASS(HewnLevel);
 		GDREGISTER_CLASS(HewnProfile);
 		GDREGISTER_CLASS(HewnCutter3D);

@@ -257,7 +257,7 @@ public:
 	uint64_t get_revision() const { return revision; } // counts rebuilds (any change of the mesh)
 	uint64_t get_edit_revision() const { return revision - hs_auto_revs; } // (the same, not counting hotspotting by itself)
 	bool has_modifiers() const;
-	hewn::Mesh evaluated_mesh() const; // data with the modifiers applied
+	hewn::Mesh evaluated_mesh(bool *r_complete = nullptr) const; // data with the modifiers applied
 	void set_modifiers(const TypedArray<HewnModifier> &p_modifiers);
 	TypedArray<HewnModifier> get_modifiers() const;
 	void add_modifier(const Ref<HewnModifier> &p_modifier);
