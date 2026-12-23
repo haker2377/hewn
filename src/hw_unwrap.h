@@ -20,7 +20,7 @@ using Layout = std::map<int, std::vector<Vector2>>;
 // the faces in islands: joined over shared sides that are not seams
 std::vector<std::vector<int>> seam_islands(const Mesh &m, const std::vector<int> &faces);
 // one island laid out by LSCM (angles kept as well as they can be), its area the faces' own; false: it can not be
-bool lscm(const Mesh &m, const std::vector<int> &faces, Layout &r_out);
+bool lscm(const Mesh &m, const std::vector<int> &faces, Layout &r_out, bool p_interactive = false);
 // the layout's islands' triangles brought towards the faces' own shape (as-rigid-as-possible), each island in place
 void relax(const Mesh &m, const std::vector<int> &faces, Layout &io, int iterations);
 // planar: onto the plane across `n` (its own axes)

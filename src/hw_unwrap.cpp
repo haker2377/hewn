@@ -16,7 +16,7 @@ using godot::Vector2i;
 namespace hewn {
 namespace unwrap {
 
-bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout) {
+bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout, bool p_interactive) {
 	std::unordered_map<int, int> idx;
 	std::vector<int> verts;
 	for (int f : p_faces) {
@@ -119,8 +119,61 @@ bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout) {
 			}
 		}
 	}
+	// Repeated interactive solves on large patches spend most of their time
+	// multiplying by the normal matrix. The two conformal rows of a triangle
+	// give 2x2 blocks [a b; -b a]. Sum shared entries once, then stream them.
+	struct Block {
+		int col;
+		double a, b;
+	};
+	std::vector<int> offsets;
+	std::vector<Block> blocks;
+	if (p_interactive && N >= 256) {
+		std::vector<std::vector<Block>> adjacency(N);
+		for (size_t t = 0; t < rows.size(); t += 2) {
+			const Row &r = rows[t];
+			for (int i = 0; i < 6; i += 2) {
+				if (pinned[r.c[i]]) continue;
+				auto &list = adjacency[r.c[i] / 2];
+				for (int j = 0; j < 6; j += 2) {
+					if (pinned[r.c[j]]) continue;
+					const int col = r.c[j];
+					const double a = double(r.w[i]) * r.w[j] + double(r.w[i + 1]) * r.w[j + 1];
+					const double b = double(r.w[i]) * r.w[j + 1] - double(r.w[i + 1]) * r.w[j];
+					auto it = std::find_if(list.begin(), list.end(), [col](const Block &v) { return v.col == col; });
+					if (it == list.end()) {
+						list.push_back({ col, a, b });
+					} else {
+						it->a += a;
+						it->b += b;
+					}
+				}
+			}
+		}
+		offsets.reserve(N + 1);
+		blocks.reserve(7 * N);
+		for (const auto &list : adjacency) {
+			offsets.push_back((int)blocks.size());
+			blocks.insert(blocks.end(), list.begin(), list.end());
+		}
+		offsets.push_back((int)blocks.size());
+	}
 	// conjugate gradients on the normal equations of the free values
 	auto apply = [&](const std::vector<double> &p_in, std::vector<double> &r_out, bool p_free_only) {
+		if (!offsets.empty() && p_free_only) {
+			for (int i = 0; i < N; i++) {
+				double u = 0, v = 0;
+				for (int k = offsets[i]; k < offsets[i + 1]; k++) {
+					const Block &entry = blocks[k];
+					const double x0 = p_in[entry.col], x1 = p_in[entry.col + 1];
+					u += entry.a * x0 + entry.b * x1;
+					v += entry.a * x1 - entry.b * x0;
+				}
+				r_out[i * 2] = u;
+				r_out[i * 2 + 1] = v;
+			}
+			return;
+		}
 		std::fill(r_out.begin(), r_out.end(), 0.0);
 		for (const Row &r : rows) {
 			double s = 0.0;
@@ -170,7 +223,8 @@ bool lscm(const Mesh &m, const std::vector<int> &p_faces, Layout &r_layout) {
 		bb += b[i] * b[i];
 	}
 	const int iters = std::min(20000, 8 * N + 200);
-	for (int it = 0; it < iters && rr > 1e-20 * std::max(bb, 1e-30); it++) {
+	const double target = (offsets.empty() ? 1e-20 : 1e-12) * std::max(bb, 1e-30);
+	for (int it = 0; it < iters && rr > target; it++) {
 		apply(p, ap, true);
 		double pap = 0.0;
 		for (int i = 0; i < 2 * N; i++) {

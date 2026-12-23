@@ -3702,6 +3702,8 @@ int split_face_path(Mesh &m, int f, const std::vector<int> &path) {
 		p2.push_back(inside(path[k]));
 	}
 	Face a = face_from(p1, F), b = face_from(p2, F);
+	a.copy_hotspot_from(F);
+	b.copy_hotspot_from(F);
 	if (!F.manual_uv && F.uvp.fill != UV_FILL_TILE && F.uv_group <= 0) {
 		// (fitted / stretched over the face: the two pieces together, as the whole face was)
 		int g = 0;
@@ -5268,7 +5270,9 @@ void repair_tjunctions(Mesh &m, float eps) {
 			changed = true;
 		}
 		if (changed) {
-			F = face_from(ring, F);
+			Face repaired = face_from(ring, F);
+			repaired.copy_hotspot_from(F);
+			F = std::move(repaired);
 		}
 	}
 }
@@ -6782,6 +6786,7 @@ Vector3 loop_center(const Mesh &m, const std::vector<int> &loop) {
 } // namespace
 
 static bool cut_uv_continuous(const Face &a, const Face &b, const Edge &edge) {
+	if (a.hs_fixed != b.hs_fixed || a.hs_cell != b.hs_cell || a.hs_atlas != b.hs_atlas || a.hs_lock != b.hs_lock) return false;
 	if (a.manual_uv != b.manual_uv || a.uv_group != b.uv_group || a.uv2.empty() != b.uv2.empty()) return false;
 	if (!a.manual_uv) {
 		const UVParams &p = a.uvp, &q = b.uvp;
@@ -6994,6 +6999,7 @@ std::vector<std::vector<int>> cut_volumes(Mesh &m, const std::vector<int> &p_fac
 				if (!merge_boundary(m, { f, g }, merged)) {
 					continue;
 				}
+				merged.copy_hotspot_from(m.faces[f]);
 				m.faces[f] = merged;
 				del[g] = 1;
 				touched[f] = touched[g] = 1;

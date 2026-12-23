@@ -124,6 +124,13 @@ struct Face {
 	int size() const { return (int)v.size(); }
 	void ensure_attrs();
 	void reverse();
+	// Only fragments of the same surface inherit the atlas assignment.
+	void copy_hotspot_from(const Face &o) {
+		hs_cell = o.hs_cell;
+		hs_atlas = o.hs_atlas;
+		hs_lock = o.hs_lock;
+		hs_fixed = o.hs_fixed;
+	}
 	void copy_attrs_from(const Face &o); // material, smoothing, uv params (not per-corner data)
 	void rotate_to(int corner); // make `corner` the first element
 	void erase_corner(int i);

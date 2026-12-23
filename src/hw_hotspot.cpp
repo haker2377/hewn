@@ -154,6 +154,129 @@ struct Piece {
 	std::vector<std::vector<Vector2>> flat; // (a strip's: each face's corners laid out, meters; as P.faces)
 };
 
+// Validate the actual render triangles in one island, before any atlas
+// transform. Different islands are allowed to reuse the same cell.
+struct ChartTriangle {
+	Vector2 p[3];
+	Vector2 lo, hi;
+
+	// Both triangles are counterclockwise. Shared vertices and edges are OK.
+	bool separates(const ChartTriangle &other) const {
+		for (int i = 0; i < 3; i++) {
+			const Vector2 d = p[(i + 1) % 3] - p[i];
+			const float tol = 1e-6f * (std::fabs(d.x) + std::fabs(d.y));
+			if (d.cross(other.p[0] - p[i]) <= tol && d.cross(other.p[1] - p[i]) <= tol &&
+					d.cross(other.p[2] - p[i]) <= tol) {
+				return true;
+			}
+		}
+		return false;
+	}
+};
+
+bool valid_chart(const Mesh &m, const Piece &piece, const Transform3D &xf) {
+	if (!(piece.w > 1e-8f && piece.h > 1e-8f)) {
+		return false;
+	}
+	std::vector<ChartTriangle> triangles;
+	triangles.reserve(piece.faces.size() * 2);
+	std::vector<Vector3> pts;
+	std::vector<int> indices;
+	const Vector2 size(piece.w, piece.h);
+	int winding = 0;
+	for (size_t i = 0; i < piece.faces.size(); i++) {
+		const Face &face = m.faces[piece.faces[i]];
+		face_points(m, face, pts);
+		indices.clear();
+		triangulate(pts, face_normal(m, face), indices);
+		if (indices.empty()) {
+			return false;
+		}
+		for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+			ChartTriangle tri;
+			for (int j = 0; j < 3; j++) {
+				const int k = indices[t + j];
+				Vector2 q;
+				if (piece.flat.empty()) {
+					const Vector3 w = xf.xform(pts[k]);
+					q = Vector2(piece.u_ax.dot(w), -piece.v_ax.dot(w));
+				} else {
+					q = piece.flat[i][k];
+				}
+				tri.p[j] = (q - piece.mn) / size;
+			}
+			const float area = (tri.p[1] - tri.p[0]).cross(tri.p[2] - tri.p[0]);
+			if (!std::isfinite(area) || std::fabs(area) < 1e-12f || area * winding < 0) {
+				return false;
+			}
+			// A nearly edge-on triangle may retain its sign yet lose almost
+			// all its area. Compare before stretching the chart into a cell.
+			const Vector3 ab = xf.basis.xform(pts[indices[t + 1]] - pts[indices[t]]);
+			const Vector3 ac = xf.basis.xform(pts[indices[t + 2]] - pts[indices[t]]);
+			if (std::fabs(area) * size.x * size.y < 0.05f * ab.cross(ac).length()) {
+				return false;
+			}
+			winding = area > 0 ? 1 : -1;
+			if (winding < 0) {
+				std::swap(tri.p[1], tri.p[2]);
+			}
+			tri.lo = tri.p[0].min(tri.p[1]).min(tri.p[2]);
+			tri.hi = tri.p[0].max(tri.p[1]).max(tri.p[2]);
+			triangles.push_back(tri);
+		}
+	}
+	std::sort(triangles.begin(), triangles.end(), [](const ChartTriangle &a, const ChartTriangle &b) { return a.lo.x < b.lo.x; });
+	for (size_t i = 0; i < triangles.size(); i++) {
+		const ChartTriangle &a = triangles[i];
+		for (size_t j = i + 1; j < triangles.size() && triangles[j].lo.x < a.hi.x; j++) {
+			const ChartTriangle &b = triangles[j];
+			if (a.lo.y < b.hi.y && b.lo.y < a.hi.y && !a.separates(b) && !b.separates(a)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+// A closed surface cannot be projected as a single chart. Group connected
+// faces facing the same side of a box, respecting the original seams.
+void split_chart(const Mesh &m, const std::vector<int> &faces, const std::vector<Vector3> &normals,
+		bool seams, std::vector<int> &parent, std::vector<std::vector<int>> &pending) {
+	auto side = [&](int f) {
+		const int axis = normals[f].abs().max_axis_index();
+		return 2 * axis + (normals[f][axis] < 0);
+	};
+	std::unordered_map<uint64_t, int> first;
+	for (int f : faces) {
+		parent[f] = f;
+		const Face &face = m.faces[f];
+		for (int i = 0; i < face.size(); i++) {
+			const uint64_t edge = ekey(face.v[i], face.v[(i + 1) % face.size()]);
+			const auto attr = m.edge_attrs.find(edge);
+			if (seams && attr != m.edge_attrs.end() && attr->second.seam) {
+				continue;
+			}
+			auto entry = first.emplace(edge, f);
+			if (!entry.second && side(f) == side(entry.first->second)) {
+				parent[find_root(parent, f)] = find_root(parent, entry.first->second);
+			}
+		}
+	}
+	std::unordered_map<int, std::vector<int>> parts;
+	for (int f : faces) {
+		parts[find_root(parent, f)].push_back(f);
+	}
+	if (parts.size() == 1) {
+		for (int f : faces) {
+			pending.push_back({ f });
+		}
+	} else {
+		for (auto &part : parts) {
+			pending.push_back(std::move(part.second));
+		}
+	}
+}
+
 // Irregular bent patches: solve in world units on a compact triangulation.
 // Keep the original projection if the solve collapses or flips a triangle.
 void lay_conformal(const Mesh &m, Piece &piece, const Basis &basis) {
@@ -186,11 +309,11 @@ void lay_conformal(const Mesh &m, Piece &piece, const Basis &basis) {
 	std::vector<int> ids(patch.faces.size());
 	std::iota(ids.begin(), ids.end(), 0);
 	unwrap::Layout layout;
-	if (!unwrap::lscm(patch, ids, layout)) {
+	if (!unwrap::lscm(patch, ids, layout, true)) {
 		return;
 	}
-	// The solver's pins set an arbitrary rotation. Align to the projected
-	// edges in the least-squares sense so that walls stay upright.
+	// Align the solver's arbitrary rotation with the projected surface.
+	// Sum the area-weighted gradients so a grid's diagonals do not bias it.
 	Vector2 rotation;
 	std::vector<Vector2> coords(patch.pos.size());
 	std::vector<char> mapped(patch.pos.size());
@@ -202,14 +325,19 @@ void lay_conformal(const Mesh &m, Piece &piece, const Basis &basis) {
 			return;
 		}
 		for (int i = 0; i < 3; i++) {
-			const int j = (i + 1) % 3;
 			coords[tri.v[i]] = uv[i];
 			mapped[tri.v[i]] = true;
-			const Vector3 d = patch.pos[tri.v[j]] - patch.pos[tri.v[i]];
-			const Vector2 projected(d.dot(piece.u_ax), -d.dot(piece.v_ax));
-			const Vector2 e = uv[j] - uv[i];
-			rotation += Vector2(e.dot(projected), e.cross(projected));
 		}
+		auto project = [&](int i) {
+			const Vector3 d = patch.pos[tri.v[i]] - patch.pos[tri.v[0]];
+			return Vector2(d.dot(piece.u_ax), -d.dot(piece.v_ax));
+		};
+		const Vector2 a = uv[1] - uv[0], b = uv[2] - uv[0];
+		const Vector2 p = project(1), q = project(2);
+		// Inverse UV basis times unsigned double area (V points down).
+		const Vector2 du = q * a.y - p * b.y;
+		const Vector2 dv = p * b.x - q * a.x;
+		rotation += Vector2(du.x + dv.y, du.y - dv.x);
 	}
 	if (std::find(mapped.begin(), mapped.end(), 0) != mapped.end()) {
 		return; // triangulation omitted a collinear corner
@@ -1026,9 +1154,13 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 		return std::fabs(y) < 1e-7f || std::fabs(y) + 1e-7f < vertical ? 1 : (y > 0 ? 2 : 3);
 	};
 	std::vector<Piece> pieces;
+	std::vector<std::vector<int>> pending;
 	for (auto &kv : by_root) {
+		pending.push_back(std::move(kv.second));
+	}
+	for (size_t next = 0; next < pending.size(); next++) {
 		Piece P;
-		P.faces = kv.second;
+		P.faces = std::move(pending[next]);
 		if (split) {
 			std::sort(P.faces.begin(), P.faces.end());
 		}
@@ -1145,6 +1277,10 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 				round = std::fabs(q.length() - 1.0f) < 0.08f;
 			}
 			P.round = round;
+		}
+		if (!open && P.faces.size() > 1) {
+			split_chart(m, P.faces, wn, o.seams, parent, pending);
+			continue;
 		}
 		if (P.faces.size() >= 2 && lay_band(m, P.faces, p_xf, P.kind, P.flat)) {
 			// a band (faces one after another): laid out along it, each face a straight piece of it
@@ -1302,8 +1438,24 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 				}
 			}
 		}
-		if (open && !P.strip && !P.round && flatness < 0.99999f) {
-			lay_conformal(m, P, p_xf.basis);
+		if (P.strip && !valid_chart(m, P, p_xf)) {
+			// A concave cutout can resemble a ribbon. Try the surface itself.
+			P.flat.clear();
+			P.strip = false;
+			P.mn = mn;
+			P.w = mx.x - mn.x;
+			P.h = mx.y - mn.y;
+		}
+		if (!P.strip) {
+			if (!P.round && flatness < 0.99999f) {
+				lay_conformal(m, P, p_xf.basis);
+			}
+			if (!valid_chart(m, P, p_xf)) {
+				if (P.faces.size() > 1) {
+					split_chart(m, P.faces, wn, o.seams, parent, pending);
+				}
+				continue; // leave a degenerate source face unchanged
+			}
 		}
 		pieces.push_back(std::move(P));
 	}

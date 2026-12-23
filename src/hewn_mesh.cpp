@@ -2008,7 +2008,22 @@ void HewnMesh3D::_map_boolean_materials(hewn::Mesh &operand, const HewnMesh3D *o
 	}
 	std::unordered_map<int, int> remap, groups;
 	int next = 1;
+	// Atlas indices, like material slots, are local to the source mesh.
+	auto atlas_index = [&](int slot) -> int {
+		if (slot < 0 || slot >= other->hotspot_atlases.size()) return -1;
+		const Ref<HewnHotspotAtlas> atlas = other->hotspot_atlases[slot];
+		return atlas.is_valid() ? (int)hotspot_atlases.find(atlas) : -1;
+	};
 	for (hewn::Face &f : operand.faces) {
+		if (f.hs_lock >= 0) f.hs_lock = atlas_index(f.hs_lock);
+		if (f.hs_cell >= 0 || f.hs_fixed) {
+			const int slot = atlas_index(f.hs_atlas);
+			f.hs_atlas = std::max(slot, 0);
+			if (slot < 0) {
+				f.hs_cell = -1;
+				f.hs_fixed = false;
+			}
+		}
 		if (f.uv_group > 0) {
 			int &id = groups[f.uv_group];
 			if (!id) {

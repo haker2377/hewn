@@ -287,6 +287,7 @@ bool compatible(const Mesh &m, int f, int g, const std::vector<int> &src, const 
 	}
 	const Face &A = m.faces[f], &B = m.faces[g];
 	if (!A.uv2.empty() || !B.uv2.empty() || A.uvp.fill != UV_FILL_TILE || B.uvp.fill != UV_FILL_TILE) return false;
+	if (A.hs_lock != B.hs_lock || A.hs_fixed != B.hs_fixed || A.hs_cell != B.hs_cell || A.hs_atlas != B.hs_atlas) return false;
 	if (A.manual_uv || B.manual_uv || A.material != B.material || A.smooth != B.smooth || A.uv_group != B.uv_group || !same_uvp(A.uvp, B.uvp)) {
 		return false;
 	}
@@ -386,6 +387,7 @@ void merge_fragments(Mesh &m, std::vector<int> &src, const std::vector<char> &lo
 			std::sort(fs.begin(), fs.end());
 			Face nf2;
 			nf2.copy_attrs_from(m.faces[fs[0]]);
+			nf2.copy_hotspot_from(m.faces[fs[0]]);
 			nf2.manual_uv = m.faces[fs[0]].manual_uv;
 			int v = start;
 			for (int guard = 0; guard <= count; guard++) {
@@ -522,6 +524,7 @@ void merge_pairs(Mesh &m, std::vector<int> &src, const std::vector<char> &locked
 			}
 			Face nf;
 			nf.copy_attrs_from(m.faces[f]);
+			nf.copy_hotspot_from(m.faces[f]);
 			nf.manual_uv = m.faces[f].manual_uv;
 			int v = start;
 			for (int guard = 0; guard <= count; guard++) {
@@ -704,6 +707,7 @@ Mesh boolean(const Mesh &a, const Mesh &b, Op op, bool *r_ok, const Transform3D 
 		const Face &attr = *attrs[p.src];
 		Face f;
 		f.copy_attrs_from(attr);
+		f.copy_hotspot_from(attr);
 		f.manual_uv = attr.manual_uv;
 		const bool inherit_material = f.material < 0;
 		if (inherit_material) f.material = a.faces.front().material;

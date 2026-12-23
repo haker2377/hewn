@@ -992,6 +992,7 @@ func _run() -> void:
 	_test_hotspot_any_kind()
 	_test_hotspot_matching()
 	_test_hotspot_layouts()
+	_test_hotspot_regressions()
 	_test_dyntopo()
 	_test_simplify()
 	_test_remesh()
@@ -3716,6 +3717,141 @@ func _test_sweep_door_frame() -> void:
 		xi = minf(xi, (sw.transform * v).x)
 	check(absf(xo - xi) > 0.05, "sweep: Inside on the other side of the path than Outside (%f, %f)" % [xo, xi])
 	sw.free()
+
+
+# Faces sharing an unbroken UV edge must agree on winding. Reusing the
+# same cell in separate islands is intentional.
+func _hotspot_winding(m: HewnMesh3D) -> bool:
+	var edge_uv := {}
+	for f in m.get_face_count():
+		var ids := m.get_face(f)
+		var uv := m.get_face_uvs(f)
+		var tri := m.get_face_triangles(f)
+		if m.get_face_hotspot(f) < 0 or tri.is_empty():
+			return false
+		var winding := 0.0
+		for i in range(0, tri.size(), 3):
+			var a := uv[ids.find(tri[i])]
+			var b := uv[ids.find(tri[i + 1])]
+			var c := uv[ids.find(tri[i + 2])]
+			var area := (b - a).cross(c - a)
+			if not is_finite(area) or absf(area) < 1e-10 or area * winding < 0:
+				return false
+			winding = signf(area)
+		for j in ids.size():
+			var a := mini(ids[j], ids[j - 1])
+			var b := maxi(ids[j], ids[j - 1])
+			var key := Vector2i(a, b)
+			var u := uv[ids.find(a)]
+			var v := uv[ids.find(b)]
+			if edge_uv.has(key):
+				var other: Array = edge_uv[key]
+				if u.is_equal_approx(other[0]) and v.is_equal_approx(other[1]) and winding != other[2]:
+					return false
+			edge_uv[key] = [u, v, winding]
+	return true
+
+
+func _test_hotspot_regressions() -> void:
+	var atlas := HewnHotspotAtlas.new()
+	atlas.texture = ImageTexture.create_from_image(Image.create(256, 256, false, Image.FORMAT_RGBA8))
+	atlas.set_cell_value(0, "turn", 1)
+	for shape in [5, 7, 14, 10, 11]: # sphere, torus, capsule and bent stairs
+		var m := make(shape)
+		if shape == 10:
+			m.set_shape_param("curvature", 90.0)
+		m.hotspot_atlas = atlas
+		m.randomize_hotspots(PackedInt32Array(), false)
+		check(_hotspot_winding(m), "hotspot: no folded charts on shape %d" % shape)
+		m.free()
+
+	# More than 256 vertices exercise the interactive conformal solver. A
+	# triangulated half-cylinder with an open seam unrolls to a uniform grid.
+	var sheet := HewnMesh3D.new()
+	root.add_child(sheet)
+	var points := PackedVector3Array()
+	var sizes := PackedInt32Array()
+	var indices := PackedInt32Array()
+	const N := 16
+	for x in N + 1:
+		var angle := PI * x / N
+		for y in N + 1:
+			points.append(Vector3(cos(angle), float(y) / N, sin(angle)))
+			if x < N and y < N:
+				var a := points.size() - 1
+				sizes.append_array(PackedInt32Array([3, 3]))
+				indices.append_array(PackedInt32Array([a, a + 1, a + N + 2, a, a + N + 2, a + N + 1]))
+	sheet.mesh_data = {"positions": points, "face_sizes": sizes, "face_indices": indices}
+	sheet.hotspot_atlas = atlas
+	sheet.randomize_hotspots()
+	var grid_ok := _hotspot_winding(sheet)
+	for f in sheet.get_face_count():
+		var ids := sheet.get_face(f)
+		var uv := sheet.get_face_uvs(f)
+		for j in ids.size():
+			var span := absi(ids[j] - ids[j - 1])
+			var expected := sqrt(2.0) if span == N + 2 else 1.0
+			grid_ok = grid_ok and absf(uv[j].distance_to(uv[j - 1]) * N - expected) < 0.005
+	check(grid_ok, "hotspot: large conformal chart unrolls without stretching individual triangles")
+	sheet.free()
+
+	var alt := HewnHotspotAtlas.new()
+	alt.texture = atlas.texture
+	alt.cut(true, 0.5)
+	for op in [-1, HewnMesh3D.BOOLEAN_SUBTRACT, HewnMesh3D.BOOLEAN_UNION, HewnMesh3D.BOOLEAN_INTERSECT]:
+		var wall := make(1)
+		wall.position.x = 150
+		wall.set_shape_param("width", 10.0)
+		wall.set_shape_param("height", 3.0)
+		wall.set_shape_param("depth", 0.3)
+		wall.hotspot_atlases = [atlas, alt]
+		wall.randomize_hotspots()
+		var front := faces_facing(wall, Vector3.BACK)
+		var top := faces_facing(wall, Vector3.UP)
+		wall.choose_hotspot(front, 1, 0, 1)
+		wall.choose_hotspot(top, 1, 0, 1)
+		for i in (1 if op == HewnMesh3D.BOOLEAN_INTERSECT else 3):
+			var pos := wall.position + Vector3(-3 + i * 3, -0.5 if i == 0 else 0.1, 0)
+			var size := Vector3(1.3, 2.4 if i == 0 else 1.2, 1.0)
+			if op < 0:
+				var cutter := HewnCutter3D.new()
+				cutter.position = pos
+				cutter.size = size
+				root.add_child(cutter)
+				cutter.apply()
+				cutter.free()
+			else:
+				var tool := make(1)
+				tool.position = pos
+				tool.scale = size
+				check(wall.boolean_with(tool, op), "hotspot: boolean %d" % op)
+				tool.free()
+		wall.randomize_hotspots()
+		var kept := true
+		var found := 0
+		for f in wall.get_face_count():
+			var center := wall.get_face_center(f)
+			if absf(center.z - 0.15) < 1e-4 or absf(center.y - 1.5) < 1e-4:
+				found += 1
+				kept = kept and wall.is_face_hotspot_fixed(f) and wall.get_face_hotspot(f) == 1
+				kept = kept and wall.get_face_hotspot_atlas(f) == 1 and wall.get_face_hotspot_lock(f) == 1
+		check(found > 0 and kept, "hotspot: fixed cell and atlas survive cuts (%d)" % op)
+		check(_hotspot_winding(wall), "hotspot: no folds around windows and doors (%d)" % op)
+		wall.free()
+
+	# The operand uses atlas zero, which is atlas one on the receiving mesh.
+	var target := make(1)
+	var operand := make(1)
+	target.hotspot_atlases = [atlas, alt]
+	operand.hotspot_atlas = alt
+	operand.position.x = 0.6
+	operand.choose_hotspot(faces_facing(operand, Vector3.RIGHT), 1)
+	target.boolean_with(operand, HewnMesh3D.BOOLEAN_UNION)
+	var right := faces_facing(target, Vector3.RIGHT)
+	check(not right.is_empty() and target.is_face_hotspot_fixed(right[0]) and target.get_face_hotspot_lock(right[0]) == 1 and
+			target.get_face_hotspot_atlas(right[0]) == 1, "hotspot: boolean remaps shared atlas by resource")
+	operand.free()
+	target.free()
 
 
 func _test_hotspot_layouts() -> void:
