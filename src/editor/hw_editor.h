@@ -183,6 +183,10 @@ public:
 		int corner = 0; // (0 top left, 1 top right, 2 bottom right, 3 bottom left)
 	};
 	HewnDock *dock = nullptr;
+	int atlas_hover = -1, model_hover = -1;
+	uint64_t model_control = 0;
+	void set_atlas_hover(int p_cell);
+	void set_model_hover(int p_cell);
 	bool palette = false; // (only picking a cell: the Choose Hotspot popup)
 	Vector2 mouse;
 	bool hover = false;
@@ -1509,7 +1513,7 @@ private:
 	ObjectID mesh_file_node;
 	void _on_mesh_file(const String &p_path);
 	void _draw_nonplanar(Control *p_overlay, Camera3D *p_cam);
-	void _draw_hs_fixed(Control *p_overlay, Camera3D *p_cam);
+	void _draw_hotspots(Control *p_overlay, Camera3D *p_cam, bool p_fixed, int p_cell);
 	void _draw_notes(Control *p_overlay, Camera3D *p_cam);
 	bool modal_trackball = false; // (R twice: turned by the mouse's way across the view)
 	bool hc_detached = false; // (curve edit: the curve out of Godot's selection - no gizmo, no Path3D editor of Godot's)

@@ -191,9 +191,31 @@ HewnHotspotCanvas::Hit HewnHotspotCanvas::hit_test(const Vector2 &p_pos) const {
 	return h;
 }
 
+void HewnHotspotCanvas::set_atlas_hover(int p_cell) {
+	if (!palette && atlas_hover != p_cell) {
+		atlas_hover = p_cell;
+		if (dock && dock->plugin) {
+			dock->plugin->update_overlays();
+		}
+	}
+}
+
+void HewnHotspotCanvas::set_model_hover(int p_cell) {
+	if (model_hover != p_cell) {
+		model_hover = p_cell;
+		queue_redraw();
+	}
+}
+
 void HewnHotspotCanvas::_notification(int p_what) {
+	if (p_what == NOTIFICATION_VISIBILITY_CHANGED && !is_visible_in_tree()) {
+		hover = false;
+		set_atlas_hover(-1);
+		set_model_hover(-1);
+	}
 	if (p_what == NOTIFICATION_MOUSE_EXIT) {
 		hover = false;
+		set_atlas_hover(-1);
 		queue_redraw();
 		return;
 	}
@@ -211,6 +233,7 @@ void HewnHotspotCanvas::_notification(int p_what) {
 	Ref<Font> font = get_theme_default_font();
 	const int fs = get_theme_default_font_size();
 	if (a.is_null()) {
+		set_atlas_hover(-1);
 		if (font.is_valid()) {
 			draw_string(font, Vector2(8, 8 + fs), T(dock->hs_meshes().empty() ? "No atlas: select a Hewn mesh" : "No atlas: make one (+)"), HORIZONTAL_ALIGNMENT_LEFT, get_size().x - 16, fs, Color(1, 1, 1, 0.6f));
 		}
@@ -225,12 +248,13 @@ void HewnHotspotCanvas::_notification(int p_what) {
 	draw_rect(r, Color(1, 1, 1, 0.25f), false, 1.0f);
 	const Color accent = dock->toggle_color;
 	const Hit h = hover && !dragging && !drawing && !panning ? hit_test(mouse) : Hit();
+	set_atlas_hover(h.kind == HIT_BODY || h.kind == HIT_BUTTON ? h.cell : -1);
 	const bool ctrl = Input::get_singleton()->is_key_pressed(KEY_CTRL);
 	for (int c = 0; c < a->get_cell_count(); c++) {
 		const Rect2 cu = a->get_cell(c);
 		const Rect2 cr(to_screen(cu.position), cu.size * r.size);
 		const bool picked = c == dock->hs_cell && !palette;
-		if (picked) {
+		if (picked || c == model_hover) {
 			draw_rect(cr, Color(accent.r, accent.g, accent.b, 0.3f));
 		}
 		if (c == h.cell && (h.kind == HIT_BODY || h.kind == HIT_BUTTON) && palette) {
@@ -238,6 +262,9 @@ void HewnHotspotCanvas::_notification(int p_what) {
 		}
 		draw_rect(cr.grow(-0.5f), Color(0, 0, 0, 0.6f), false, 3.0f * es);
 		draw_rect(cr.grow(-0.5f), picked ? accent : Color(1, 1, 1, 0.9f), false, 1.0f * es);
+		if (c == model_hover) {
+			draw_rect(cr.grow(-1.5f * es), accent, false, 3.0f * es);
+		}
 		if ((bool)a->get_cell_value(c, "radial", false)) {
 			// (a round cell: its circle / oval in the rectangle)
 			PackedVector2Array ov;
@@ -1073,6 +1100,7 @@ void HewnDock::hs_refresh() {
 	if (!hs_canvas || !hs_atlas_picker) {
 		return;
 	}
+	hs_canvas->set_model_hover(-1);
 	hs_syncing = true;
 	if (hs_atlas_list) {
 		hs_atlas_list->clear();

@@ -85,11 +85,13 @@ int pick(const std::vector<HotspotRect> &p_rects, float w, float h, int kind, in
 		for (int turn = 0; turn < (may_turn ? 2 : 1); turn++) {
 			const float fw = turn ? h : w, fh = turn ? w : h;
 			float shape, size;
+			// A strip can grow along the repeat axis. Below one tile, prefer
+			// the aspect that leaves less of the original detail cropped.
 			if (R.tile == 1) {
-				shape = 0.0f; // (repeats along U: only its height matters)
+				shape = std::max(0.0f, std::log((cw / ch) / (fw / fh)));
 				size = std::fabs(std::log(fh / ch));
 			} else if (R.tile == 2) {
-				shape = 0.0f;
+				shape = std::max(0.0f, std::log((fw / fh) / (cw / ch)));
 				size = std::fabs(std::log(fw / cw));
 			} else {
 				shape = std::fabs(std::log((fw / fh) / (cw / ch)));
@@ -1209,8 +1211,8 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			if (!P.strip && R_may_turn_any(*rects, c, o) && std::fabs(std::log(std::max(1e-6f, P.w) / std::max(1e-6f, P.h))) < 0.15f) {
 				turned = ((((P.seed ^ 0x85EBCA6Bu) * 2246822519u) >> 19) & 1u) != 0; // (near square: either way, by chance)
 			}
-			if (P.strip && P.w >= P.h) {
-				turned = false; // (a band laid out along itself: the cell along it too, not across)
+			if (P.strip && P.w >= P.h && c >= 0 && (*rects)[c].tile == 0) {
+				turned = false; // keep plain cells along the band, but honour a strip's repeat axis
 			}
 		}
 		// a run round corners: the cell picked for its whole length (by its first piece), when that is a strip repeating
@@ -1249,6 +1251,10 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 		// turned now and then
 		const uint32_t hr = (P.seed ^ 0x9E3779B9u) * 2654435761u;
 		const bool half = R.orient != 1 && R.turn != 1 && R.tile == 0 && !P.strip && run_from < 0.0f && ((hr >> 17) & 1u);
+		// UV units per pixel differ between axes on a rectangular image or
+		// with non-uniform material UV scale. Sizes include the image aspect.
+		const float uv_ratio = R.tile && sizes[c].x > 0 && sizes[c].y > 0 && R.r.size.x > 0 && R.r.size.y > 0 ?
+				(R.r.size.x / R.r.size.y) * (sizes[c].y / sizes[c].x) : 1.0f;
 		const float w = P.w, h = P.h;
 		for (int fk = 0; fk < (int)P.faces.size(); fk++) {
 			const int f = P.faces[fk];
@@ -1273,10 +1279,10 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 				Vector2 uv = rr.position + s * rr.size;
 				if (R.tile == 1) {
 					// repeats along U: the height fills the strip, the length goes on at the same scale
-					const float k = rr.size.y / std::max(1e-6f, lv);
+					const float k = rr.size.y * uv_ratio / std::max(1e-6f, lv);
 					uv.x = rr.position.x + (s.x * lu + std::max(0.0f, run_from)) * k; // (in a run: from where the last piece ended)
 				} else if (R.tile == 2) {
-					const float k = rr.size.x / std::max(1e-6f, lu);
+					const float k = rr.size.x / (uv_ratio * std::max(1e-6f, lu));
 					uv.y = rr.position.y + s.y * lv * k;
 				}
 				F.uv[i] = uv;

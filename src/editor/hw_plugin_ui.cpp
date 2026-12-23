@@ -387,6 +387,12 @@ void HewnEditorPlugin::_process(double p_delta) {
 	_phys_step();
 	if (dock) {
 		dock->update_block_hover();
+		if (dock->hs_canvas && dock->hs_canvas->model_hover >= 0) {
+			Control *under = get_viewport()->gui_get_hovered_control();
+			if (!under || under->get_instance_id() != dock->hs_canvas->model_control) {
+				dock->hs_canvas->set_model_hover(-1);
+			}
+		}
 	}
 	if (heavy_any_wait && !Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) {
 		_heavy_any_popup();

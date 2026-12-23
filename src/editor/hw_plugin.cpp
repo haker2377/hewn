@@ -1239,9 +1239,11 @@ void HewnEditorPlugin::_draw_nonplanar(Control *p_overlay, Camera3D *p_cam) {
 	}
 }
 
-// The Fixed hotspot faces overlay: the faces whose hotspot was chosen by hand (Randomise and Auto Hotspot leave them),
-// slightly green; the ones turned away from the view left out.
-void HewnEditorPlugin::_draw_hs_fixed(Control *p_overlay, Camera3D *p_cam) {
+// Shared overlay for fixed faces and the cell under the pointer in the atlas.
+void HewnEditorPlugin::_draw_hotspots(Control *p_overlay, Camera3D *p_cam, bool p_fixed, int p_cell) {
+	const Ref<HewnHotspotAtlas> atlas = p_cell >= 0 ? dock->hs_atlas() : Ref<HewnHotspotAtlas>();
+	Color highlight = dock->toggle_color;
+	highlight.a = 0.48f;
 	int budget = 20000;
 	const Color green(0.3f, 1.0f, 0.35f, 0.22f);
 	const Vector3 eye = p_cam->get_global_position();
@@ -1249,10 +1251,16 @@ void HewnEditorPlugin::_draw_hs_fixed(Control *p_overlay, Camera3D *p_cam) {
 		if (!n->is_visible_in_tree() || budget <= 0) {
 			continue;
 		}
-		const hewn::Mesh &m = n->get_data();
+		const TypedArray<HewnHotspotAtlas> slots = n->get_hotspot_atlases();
+		if (!p_fixed && (atlas.is_null() || !slots.has(atlas))) {
+			continue;
+		}
+		const hewn::Mesh &m = n->get_shown_data();
 		const Transform3D g = n->get_global_transform();
 		for (const hewn::Face &F : m.faces) {
-			if (!F.hs_fixed || F.hidden || F.size() < 3 || --budget <= 0) {
+			const bool match = atlas.is_valid() && F.hs_cell == p_cell && F.hs_atlas >= 0 && F.hs_atlas < slots.size() &&
+					Ref<HewnHotspotAtlas>(slots[F.hs_atlas]) == atlas;
+			if ((!match && !(p_fixed && F.hs_fixed)) || F.hidden || F.size() < 3 || --budget <= 0) {
 				continue;
 			}
 			const Vector3 c = g.xform(hewn::face_center(m, F));
@@ -1269,7 +1277,7 @@ void HewnEditorPlugin::_draw_hs_fixed(Control *p_overlay, Camera3D *p_cam) {
 				pts.push_back(p_cam->unproject_position(w));
 			}
 			if (!behind) {
-				draw_poly_safe(p_overlay, pts, green);
+				draw_poly_safe(p_overlay, pts, match ? highlight : green);
 			}
 		}
 	}

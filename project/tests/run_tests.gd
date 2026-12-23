@@ -3993,6 +3993,47 @@ func _test_hotspot_round_corners() -> void:
 	for c in at.get_cell_count():
 		if c != strip:
 			at.set_cell_enabled(c, false)
+	# On a square face a shorter strip covers more of a tile. A complete tile
+	# and several repeats should both keep square pixels on a non-square image.
+	for horizontal in [true, false]:
+		var tiles := HewnHotspotAtlas.new()
+		var image := Image.create(128 if horizontal else 64, 64 if horizontal else 128, false, Image.FORMAT_RGBA8)
+		tiles.texture = ImageTexture.create_from_image(image)
+		tiles.cut(not horizontal, 0.25)
+		var short_tile := tiles.get_cell_at(Vector2(0.75, 0.75))
+		for c in tiles.get_cell_count():
+			tiles.set_cell_tiling(c, HewnHotspotAtlas.TILE_U if horizontal else HewnHotspotAtlas.TILE_V)
+			tiles.set_cell_value(c, "turn", 1)
+		var panel := make(2)
+		panel.hotspot_atlas = tiles
+		panel.hotspot_spread = 0.0
+		panel.hotspot_weight = 0.0
+		var suitable := true
+		for seed_value in range(12):
+			panel.hotspot_seed = seed_value
+			panel.randomize_hotspots(PackedInt32Array(), false)
+			suitable = suitable and panel.get_face_hotspot(0) == short_tile
+		check(suitable, "hotspot: partial repeats favour the closer aspect on axis %s" % horizontal)
+		var bounds := Rect2(panel.get_face_uvs(0)[0], Vector2.ZERO)
+		for point in panel.get_face_uvs(0):
+			bounds = bounds.expand(point)
+		var pixels := bounds.size * Vector2(image.get_size())
+		check(is_equal_approx(pixels.x, pixels.y), "hotspot: square pixels for a partial repeat %s" % pixels)
+		tiles.set_cell_enabled(tiles.get_cell_at(Vector2(0.1, 0.1)), false)
+		tiles.set_cell_value(short_tile, "turn", 2)
+		panel.set_shape_param("width", 8.0)
+		panel.set_shape_param("depth", 1.0)
+		panel.set_shape_param("width_segments", 2)
+		panel.randomize_hotspots(PackedInt32Array(), false)
+		bounds = Rect2(panel.get_face_uvs(0)[0], Vector2.ZERO)
+		for f in panel.get_face_count():
+			for point in panel.get_face_uvs(f):
+				bounds = bounds.expand(point)
+		pixels = bounds.size * Vector2(image.get_size())
+		var along := pixels.x if horizontal else pixels.y
+		var across := pixels.y if horizontal else pixels.x
+		check(is_equal_approx(along, 8.0 * across) and is_equal_approx(across, 48.0), "hotspot: repeat along the band %s" % pixels)
+		panel.free()
 	var corners := func(b: HewnMesh3D) -> Array:
 		# [corners where the walls' U meet, upright corners of two walls]
 		var verts := b.get_vertices()

@@ -599,8 +599,10 @@ void HewnEditorPlugin::_draw_over_viewport(Control *p_overlay, Camera3D *cam) {
 	if (dock->overlay(dock->ov_notes)) {
 		_draw_notes(p_overlay, cam);
 	}
-	if (dock->overlay(dock->ov_hs_fixed)) {
-		_draw_hs_fixed(p_overlay, cam);
+	const bool fixed = dock->overlay(dock->ov_hs_fixed);
+	const int cell = dock->hs_canvas && dock->hs_canvas->is_visible_in_tree() ? dock->hs_canvas->atlas_hover : -1;
+	if (fixed || (cell >= 0 && overlays_on())) {
+		_draw_hotspots(p_overlay, cam, fixed, overlays_on() ? cell : -1);
 	}
 	if (dock->overlay(dock->ov_nonplanar)) {
 		_draw_nonplanar(p_overlay, cam);

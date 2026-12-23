@@ -49,8 +49,51 @@ int32_t HewnEditorPlugin::_object_rmb(Camera3D *p_camera, const Ref<InputEvent> 
 	return AFTER_GUI_INPUT_PASS;
 }
 
+// Pick the visible surface first. An unrelated mesh in front must clear the highlight.
+static int hovered_hotspot(const std::vector<HewnMesh3D *> &meshes, const Ref<HewnHotspotAtlas> &atlas,
+		const Vector3 &origin, const Vector3 &dir, bool cull) {
+	float best = 1e30f;
+	int cell = -1;
+	for (HewnMesh3D *node : meshes) {
+		const Ref<Mesh> mesh = node->get_mesh();
+		if (mesh.is_null() || !node->get_global_transform().xform(mesh->get_aabb()).grow(1e-3f).intersects_ray(origin, dir)) {
+			continue;
+		}
+		float distance;
+		const int face = raycast_node(node, origin, dir, distance, nullptr, cull, true);
+		if (face < 0 || distance >= best) {
+			continue;
+		}
+		const hewn::Face &f = node->get_shown_data().faces[face];
+		if (f.hidden) {
+			continue;
+		}
+		best = distance;
+		const TypedArray<HewnHotspotAtlas> slots = node->get_hotspot_atlases();
+		cell = f.hs_atlas >= 0 && f.hs_atlas < slots.size() && Ref<HewnHotspotAtlas>(slots[f.hs_atlas]) == atlas ? f.hs_cell : -1;
+	}
+	return cell;
+}
+
 int32_t HewnEditorPlugin::_forward_3d_gui_input(Camera3D *p_camera, const Ref<InputEvent> &p_event) {
 	{
+		Ref<InputEventMouseMotion> motion = p_event;
+		if (motion.is_valid() && dock && dock->hs_canvas && dock->hs_canvas->is_visible_in_tree()) {
+			HewnHotspotCanvas *canvas = dock->hs_canvas;
+			int cell = -1;
+			if (p_camera && modal == MODAL_NONE && !motion->get_button_mask() && !tpaint && !wpaint) {
+				const Ref<HewnHotspotAtlas> atlas = dock->hs_atlas();
+				if (atlas.is_valid()) {
+					const Vector2 pos = motion->get_position();
+					cell = hovered_hotspot(_scene_meshes(), atlas, p_camera->project_ray_origin(pos), p_camera->project_ray_normal(pos), cull_back());
+				}
+			}
+			if (cell >= 0) {
+				Control *under = get_viewport()->gui_get_hovered_control();
+				canvas->model_control = under ? under->get_instance_id() : 0;
+			}
+			canvas->set_model_hover(cell);
+		}
 		Ref<InputEventMouseButton> pb = p_event;
 		if (pb.is_valid() && pb->is_pressed() && pb->get_button_index() == MOUSE_BUTTON_LEFT) {
 			plain_press = false; // (set again below when no tool takes the press)
