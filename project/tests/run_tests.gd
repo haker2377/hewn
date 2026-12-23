@@ -990,6 +990,7 @@ func _run() -> void:
 	_test_cutter_frame()
 	_test_hotspot_round_corners()
 	_test_hotspot_any_kind()
+	_test_hotspot_matching()
 	_test_dyntopo()
 	_test_simplify()
 	_test_remesh()
@@ -3716,6 +3717,53 @@ func _test_sweep_door_frame() -> void:
 	sw.free()
 
 
+func _test_hotspot_matching() -> void:
+	var panel := make(2)
+	panel.set_shape_param("width", 1.0)
+	panel.set_shape_param("depth", 1.0)
+	var atlas := HewnHotspotAtlas.new()
+	atlas.texture = ImageTexture.create_from_image(Image.create(64, 64, false, Image.FORMAT_RGBA8))
+	panel.hotspot_atlas = atlas
+	check(panel.hotspot_spread == 0.0, "hotspot: exact matches by default")
+	# At 32 px/m the first cell matches shape and the second matches area.
+	atlas.cells = [Rect2(0, 0, 0.35, 0.35), Rect2(0.375, 0, 0.625, 0.4)]
+	panel.hotspot_weight = 0.5
+	panel.randomize_hotspots(PackedInt32Array(), false, 32.0)
+	check(panel.get_face_hotspot(0) == 1, "hotspot: full area error when balancing shape and density")
+	panel.hotspot_weight = 0.0
+	atlas.cells = [Rect2(0, 0, 0.5, 0.5), Rect2(0.5, 0, 0.5, 0.495)]
+	var count_second := func() -> int:
+		var count := 0
+		for i in 96:
+			panel.hotspot_seed = i
+			panel.randomize_hotspots(PackedInt32Array(), false)
+			if panel.get_face_hotspot(0) == 1:
+				count += 1
+		return count
+	check(count_second.call() == 0, "hotspot: no near misses at zero spread")
+	panel.hotspot_spread = 0.01
+	var worse: int = count_second.call()
+	check(worse > 0 and worse < 40, "hotspot: a poorer fit appears less often (%d/96)" % worse)
+	atlas.set_cell_value(0, "weight", 0.0)
+	panel.hotspot_spread = 0.0
+	check(count_second.call() == 96, "hotspot: zero weight cannot block another cell")
+	# A 12% difference used to allow a random quarter turn.
+	atlas.cells = [Rect2(0, 0, 0.56, 0.5)]
+	atlas.set_cell_value(0, "weight", 1.0)
+	panel.set_shape_param("width", 1.12)
+	var aligned := true
+	for i in 16:
+		panel.hotspot_seed = i
+		panel.randomize_hotspots(PackedInt32Array(), false)
+		var vertices := panel.get_face(0)
+		var uv := panel.get_face_uvs(0)
+		for j in vertices.size():
+			if absf(panel.get_vertex(vertices[j]).x - panel.get_vertex(vertices[j - 1]).x) > 1.0:
+				aligned = aligned and absf(uv[j].x - uv[j - 1].x) > 0.5
+	check(aligned, "hotspot: a 12 percent longer side keeps its orientation")
+	panel.free()
+
+
 # A cell for any face is as good as one for floors: over some seeds a floor gets both (not the floor's cell only);
 # a cell for ceilings never goes on a floor.
 func _test_hotspot_any_kind() -> void:
@@ -3741,6 +3789,13 @@ func _test_hotspot_any_kind() -> void:
 		got[b.get_face_hotspot(0)] = true
 	check(got.has(c_floor) and got.has(c_any), "a floor gets the floor's cell and the one for any face, by chance (%s)" % [got.keys()])
 	check(not got.has(c_ceil) and not got.has(c_up), "a floor never gets a ceiling's or a wall's cell")
+	var previous := b.get_face_uvs(0)
+	at.set_cell_enabled(c_floor, false)
+	at.set_cell_enabled(c_any, false)
+	check(b.randomize_hotspots() == 0 and b.get_face_uvs(0) == previous, "no matching orientation: leave the UVs alone")
+	check(b.choose_hotspot(PackedInt32Array([0]), c_ceil) == 1, "an explicit choice may override orientation")
+	at.set_cell_enabled(c_floor, true)
+	at.set_cell_enabled(c_any, true)
 	b.free()
 	# Randomise: another look each time - the same cell turned another way round (a floor, the whole image one cell)
 	var arn := HewnHotspotAtlas.new()
@@ -4024,7 +4079,9 @@ func _test_hotspot_round_corners() -> void:
 		panel.set_shape_param("width", 8.0)
 		panel.set_shape_param("depth", 1.0)
 		panel.set_shape_param("width_segments", 2)
-		panel.randomize_hotspots(PackedInt32Array(), false)
+		# The short axis would match the requested density better after a wrong turn.
+		panel.hotspot_weight = 1.0
+		panel.randomize_hotspots(PackedInt32Array(), false, 6.0)
 		bounds = Rect2(panel.get_face_uvs(0)[0], Vector2.ZERO)
 		for f in panel.get_face_count():
 			for point in panel.get_face_uvs(f):

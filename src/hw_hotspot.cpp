@@ -20,19 +20,24 @@ int find_root(std::vector<int> &p, int x) {
 	return x;
 }
 
-// The rectangle for a piece of `w` x `h` (meters, or relative to the largest piece) facing `kind` (1 wall, 2 floor,
-// 3 ceiling) on `side` (0 unknown, 1 outside, 2 inside, 3 an opening's): its index, turned or not. The rectangles for
-// it: of its kind or of any kind, of its side or of any side - all of them alike, by how they fit (none at all: one of
-// another side, then any); off ones, other atlases' (p_atlas >= 0: the piece held to one) and ones for other sizes
-// (p_meters: its longer side) not. Among the ones that fit about as well (the spread), one by chance (their weights).
+bool nearly_square(float w, float h) {
+	return w >= 0.9f * h && w <= 1.1f * h;
+}
+
+bool turn_strip(int tile, float w, float h) {
+	return tile == 1 ? h > w : w > h;
+}
+
+// Automatic picks require a matching orientation. Prefer a matching side
+// (outer, inner, opening) when one is available on the requested atlas.
 int pick(const std::vector<HotspotRect> &p_rects, float w, float h, int kind, int side, int p_atlas, float p_meters, const HotspotOptions &o,
-		const std::vector<Vector2> &p_sizes, uint32_t p_seed, bool &r_turned, bool p_round) {
+		const std::vector<Vector2> &p_sizes, uint32_t p_seed, bool &r_turned, bool p_round, bool p_band = false) {
 	r_turned = false;
 	w = std::max(1e-4f, w);
 	h = std::max(1e-4f, h);
 	const float k = std::min(1.0f, std::max(0.0f, o.weight));
 	auto usable_any = [&](const HotspotRect &R) {
-		if (!R.enabled || R.r.size.x < 1e-6f || R.r.size.y < 1e-6f || (p_atlas >= 0 && R.atlas != p_atlas)) {
+		if (!R.enabled || R.weight <= 0.0f || (R.orient != 0 && R.orient != kind) || R.r.size.x < 1e-6f || R.r.size.y < 1e-6f || (p_atlas >= 0 && R.atlas != p_atlas)) {
 			return false;
 		}
 		if ((R.min_size > 0.0f && p_meters < R.min_size) || (R.max_size > 0.0f && p_meters > R.max_size)) {
@@ -47,69 +52,72 @@ int pick(const std::vector<HotspotRect> &p_rects, float w, float h, int kind, in
 	}
 	const bool want_round = p_round && round_cells;
 	auto usable = [&](const HotspotRect &R) { return usable_any(R) && R.radial == want_round; };
-	// the first of the levels with any rectangle
-	int level = -1;
-	auto level_of = [&](const HotspotRect &R) {
-		// (the kind and the side are what a cell is for, not an order: one for any face is as good as one for floors)
-		const bool s_ok = R.side == 0 || (side != 0 && R.side == side);
-		const bool k_ok = R.orient == 0 || R.orient == kind;
-		if (s_ok && k_ok) {
-			return 0;
-		}
-		return k_ok ? 1 : 2; // (none for its side at all: one of another side, rather than nothing)
-	};
-	for (const HotspotRect &R : p_rects) {
-		if (usable(R) && level_of(R) < 99) {
-			level = level < 0 ? level_of(R) : std::min(level, level_of(R));
-		}
-	}
-	if (level < 0) {
-		return -1;
-	}
+	auto side_matches = [&](const HotspotRect &R) { return R.side == 0 || R.side == side; };
+	const bool prefer_side = std::any_of(p_rects.begin(), p_rects.end(), [&](const HotspotRect &R) {
+		return usable(R) && side_matches(R);
+	});
 	struct Cand {
 		int cell;
 		bool turned;
 		float score;
+		float weight;
 	};
 	std::vector<Cand> cands;
 	float best = 1e30f;
 	for (int c = 0; c < (int)p_rects.size(); c++) {
 		const HotspotRect &R = p_rects[c];
-		if (!usable(R) || level_of(R) != level) {
+		if (!usable(R) || (prefer_side && !side_matches(R))) {
 			continue;
 		}
 		const float ks = 1.0f / std::max(1e-3f, R.scale);
 		const float cw = std::max(1e-6f, p_sizes[c].x * ks), ch = std::max(1e-6f, p_sizes[c].y * ks);
 		// (upwards: kept upright unless it may turn; the others at any quarter turn unless they may not)
 		const bool may_turn = R.turn == 2 ? true : R.turn == 1 ? false : (o.turn && R.orient != 1);
+		// Each cell gets one chance, even when both rotations fit equally well.
+		Cand candidate{ c, false, 1e30f, R.weight };
+		const bool along = R.tile && may_turn && !nearly_square(w, h);
 		for (int turn = 0; turn < (may_turn ? 2 : 1); turn++) {
+			if ((along && bool(turn) != turn_strip(R.tile, w, h)) || (turn && p_band && !R.tile)) {
+				continue;
+			}
 			const float fw = turn ? h : w, fh = turn ? w : h;
 			float shape, size;
 			// A strip can grow along the repeat axis. Below one tile, prefer
 			// the aspect that leaves less of the original detail cropped.
 			if (R.tile == 1) {
 				shape = std::max(0.0f, std::log((cw / ch) / (fw / fh)));
-				size = std::fabs(std::log(fh / ch));
+				// Effective tile area includes repeats, so the fixed axis enters twice.
+				size = 2.0f * std::fabs(std::log(fh / ch));
 			} else if (R.tile == 2) {
 				shape = std::max(0.0f, std::log((fw / fh) / (cw / ch)));
-				size = std::fabs(std::log(fw / cw));
+				size = 2.0f * std::fabs(std::log(fw / cw));
 			} else {
 				shape = std::fabs(std::log((fw / fh) / (cw / ch)));
-				size = std::fabs(std::log((fw * fh) / (cw * ch))) * 0.5f;
+				size = std::fabs(std::log((fw * fh) / (cw * ch)));
 			}
-			// (a turned rectangle a little worse: upright ones first when they fit as well)
-			const float score = shape * (1.0f - k) + size * k + (turn ? 0.02f : 0.0f);
-			cands.push_back({ c, turn == 1, score });
-			best = std::min(best, score);
+			const float score = shape * (1.0f - k) + size * k;
+			if (score < candidate.score) {
+				candidate.score = score;
+				candidate.turned = turn != 0;
+			}
 		}
+		cands.push_back(candidate);
+		best = std::min(best, candidate.score);
 	}
 	std::vector<Cand> top;
 	float total = 0.0f;
-	for (const Cand &c : cands) {
-		if (c.score <= best + 0.02f + std::max(0.0f, o.spread) * 1.5f && p_rects[c.cell].weight > 0.0f) {
-			top.push_back(c);
-			total += p_rects[c.cell].weight;
+	const float range = std::max(0.0f, o.spread) * 1.5f;
+	for (Cand c : cands) {
+		const float gap = c.score - best;
+		if (gap > 1e-6f) {
+			if (gap >= range) {
+				continue;
+			}
+			// Fade linearly to zero at the outer edge of the spread.
+			c.weight *= 1.0f - gap / range;
 		}
+		top.push_back(c);
+		total += c.weight;
 	}
 	if (top.empty()) {
 		return -1;
@@ -120,7 +128,7 @@ int pick(const std::vector<HotspotRect> &p_rects, float w, float h, int kind, in
 	float at = (float)((r >> 8) & 0xffff) / 65536.0f * total;
 	size_t pick_i = 0;
 	for (size_t i = 0; i < top.size(); i++) {
-		at -= p_rects[top[i].cell].weight;
+		at -= top[i].weight;
 		if (at < 0.0f) {
 			pick_i = i;
 			break;
@@ -1200,19 +1208,18 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			// (chosen by hand: turned when that fits its shape better, an upright one never)
 			const HotspotRect &R = (*rects)[c];
 			const bool may_turn = R.turn == 2 ? true : R.turn == 1 ? false : (o.turn && R.orient != 1);
-			if (may_turn && R.tile == 0) {
+			if (may_turn && R.tile) {
+				turned = !nearly_square(pw, ph) && turn_strip(R.tile, pw, ph);
+			} else if (may_turn) {
 				const float cr = sizes[c].x / std::max(1e-6f, sizes[c].y);
 				const float a0 = std::fabs(std::log((pw / std::max(1e-6f, ph)) / cr));
 				const float a1 = std::fabs(std::log((ph / std::max(1e-6f, pw)) / cr));
-				turned = a1 + 0.02f < a0;
+				turned = a1 < a0;
 			}
 		} else {
-			c = pick(*rects, pw, ph, P.kind, P.side, P.lock, std::max(P.w, P.h), o, sizes, P.seed, turned, P.round);
-			if (!P.strip && R_may_turn_any(*rects, c, o) && std::fabs(std::log(std::max(1e-6f, P.w) / std::max(1e-6f, P.h))) < 0.15f) {
+			c = pick(*rects, pw, ph, P.kind, P.side, P.lock, std::max(P.w, P.h), o, sizes, P.seed, turned, P.round, P.strip && P.w >= P.h);
+			if (!P.strip && R_may_turn_any(*rects, c, o) && nearly_square(P.w, P.h)) {
 				turned = ((((P.seed ^ 0x85EBCA6Bu) * 2246822519u) >> 19) & 1u) != 0; // (near square: either way, by chance)
-			}
-			if (P.strip && P.w >= P.h && c >= 0 && (*rects)[c].tile == 0) {
-				turned = false; // keep plain cells along the band, but honour a strip's repeat axis
 			}
 		}
 		// a run round corners: the cell picked for its whole length (by its first piece), when that is a strip repeating

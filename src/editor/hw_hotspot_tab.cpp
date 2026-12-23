@@ -665,7 +665,7 @@ void HewnDock::_build_hotspot_tab() {
 	hs_spread->set_min(0);
 	hs_spread->set_max(1);
 	hs_spread->set_step(0.01);
-	hs_spread->set_value_no_signal(0.2);
+	hs_spread->set_value_no_signal(0.0);
 	HewnDragField::hook_spinbox(hs_spread);
 	hs_spread->set_tooltip_text("0: only the cells that fit a piece best; more: ones that fit a little worse too, by chance (more variety)");
 	hs_spread->connect("value_changed", callable_mp(this, &HewnDock::_on_hs_setting));

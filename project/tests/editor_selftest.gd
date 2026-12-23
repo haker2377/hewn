@@ -1849,7 +1849,7 @@ func _r95(scene: Node) -> void:
 	await frames(2)
 
 
-# r96: the Hotspot tab's revert arrows go back to the mesh's defaults (Spread 0.2), not to 0
+# r96: the Hotspot tab's revert arrows go back to the mesh's default spread
 func _r96(_scene: Node) -> void:
 	var sp: SpinBox = EditorInterface.get_base_control().find_child("HotspotSpread", true, false)
 	var rb: Button = null
@@ -1864,7 +1864,9 @@ func _r96(_scene: Node) -> void:
 	sp.set_value_no_signal(0.5)
 	rb.pressed.emit()
 	await frames(1)
-	check(absf(sp.value - 0.2) < 1e-6, "Hotspot Spread: the arrow back to 0.2 (%f)" % sp.value)
+	var defaults := HewnMesh3D.new()
+	check(is_equal_approx(sp.value, defaults.hotspot_spread), "Hotspot Spread: revert to mesh default (%f)" % sp.value)
+	defaults.free()
 	sp.set_value_no_signal(keep)
 
 
