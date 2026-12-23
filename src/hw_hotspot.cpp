@@ -29,6 +29,10 @@ bool turn_strip(int tile, float w, float h) {
 	return tile == 1 ? h > w : w > h;
 }
 
+bool may_rotate(const HotspotRect &cell, const HotspotOptions &options) {
+	return cell.turn == 2 || (cell.turn == 0 && options.turn && cell.orient != 1);
+}
+
 // Automatic picks require a matching orientation. Prefer a matching side
 // (outer, inner, opening) when one is available on the requested atlas.
 int pick(const std::vector<HotspotRect> &p_rects, float w, float h, int kind, int side, int p_atlas, float p_meters, const HotspotOptions &o,
@@ -71,9 +75,12 @@ int pick(const std::vector<HotspotRect> &p_rects, float w, float h, int kind, in
 			continue;
 		}
 		const float ks = 1.0f / std::max(1e-3f, R.scale);
-		const float cw = std::max(1e-6f, p_sizes[c].x * ks), ch = std::max(1e-6f, p_sizes[c].y * ks);
+		// Only the usable part contributes pixels. A repeat spans its full axis.
+		const Vector2 pad = R.padding.min(R.r.size * 0.45f);
+		const float cw = std::max(1e-6f, p_sizes[c].x * ks * (R.tile == 1 ? 1 : 1 - 2 * pad.x / R.r.size.x));
+		const float ch = std::max(1e-6f, p_sizes[c].y * ks * (R.tile == 2 ? 1 : 1 - 2 * pad.y / R.r.size.y));
 		// (upwards: kept upright unless it may turn; the others at any quarter turn unless they may not)
-		const bool may_turn = R.turn == 2 ? true : R.turn == 1 ? false : (o.turn && R.orient != 1);
+		const bool may_turn = may_rotate(R, o);
 		// Each cell gets one chance, even when both rotations fit equally well.
 		Cand candidate{ c, false, 1e30f, R.weight };
 		const bool along = R.tile && may_turn && !nearly_square(w, h);
@@ -145,6 +152,7 @@ struct Piece {
 	Vector3 u_ax, v_ax;
 	Vector2 mn;
 	float w = 0.0f, h = 0.0f;
+	float density_scale = 1.0f;
 	int kind = 1;
 	int side = 0;
 	int lock = -1;
@@ -174,7 +182,7 @@ struct ChartTriangle {
 	}
 };
 
-bool valid_chart(const Mesh &m, const Piece &piece, const Transform3D &xf) {
+bool valid_chart(const Mesh &m, Piece &piece, const Transform3D &xf) {
 	if (!(piece.w > 1e-8f && piece.h > 1e-8f)) {
 		return false;
 	}
@@ -183,6 +191,7 @@ bool valid_chart(const Mesh &m, const Piece &piece, const Transform3D &xf) {
 	std::vector<Vector3> pts;
 	std::vector<int> indices;
 	const Vector2 size(piece.w, piece.h);
+	double surface = 0, mapped = 0;
 	int winding = 0;
 	for (size_t i = 0; i < piece.faces.size(); i++) {
 		const Face &face = m.faces[piece.faces[i]];
@@ -213,7 +222,10 @@ bool valid_chart(const Mesh &m, const Piece &piece, const Transform3D &xf) {
 			// all its area. Compare before stretching the chart into a cell.
 			const Vector3 ab = xf.basis.xform(pts[indices[t + 1]] - pts[indices[t]]);
 			const Vector3 ac = xf.basis.xform(pts[indices[t + 2]] - pts[indices[t]]);
-			if (std::fabs(area) * size.x * size.y < 0.05f * ab.cross(ac).length()) {
+			const float world_area = ab.cross(ac).length();
+			surface += world_area;
+			mapped += std::fabs(area);
+			if (std::fabs(area) * size.x * size.y < 0.05f * world_area) {
 				return false;
 			}
 			winding = area > 0 ? 1 : -1;
@@ -235,6 +247,12 @@ bool valid_chart(const Mesh &m, const Piece &piece, const Transform3D &xf) {
 			}
 		}
 	}
+	// Preserve the chart aspect. The required cell area is the surface
+	// area divided by the occupied fraction of the UV rectangle.
+	if (!(surface > 0) || !std::isfinite(surface)) {
+		return false;
+	}
+	piece.density_scale = std::sqrt(surface / (mapped * size.x * size.y));
 	return true;
 }
 
@@ -972,9 +990,17 @@ bool split_steps(const Mesh &m, const std::vector<int> &faces, const Basis &basi
 	return true;
 }
 
-// Match the ends of tiling pieces after their rotations are known. Only
-// translate along the repeat axis, preserving scale and the other UV axis.
-void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<int> &tiles, bool seams) {
+// Match the ends of tiling pieces after their rotations are known.
+// Keep the scale and only change orientation when the cell permits it.
+struct Tile {
+	int axis = 0;
+	float center = 0;
+	bool mirror = false;
+	bool rotate = false;
+	bool upright = false;
+};
+
+void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<Tile> &tiles, bool seams) {
 	struct End {
 		int piece;
 		Vector2 a, b;
@@ -983,15 +1009,18 @@ void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<i
 	struct Link {
 		int to;
 		float shift;
+		int sign;
+		bool flip;
 	};
 	std::unordered_map<uint64_t, End> ends;
 	std::vector<std::vector<Link>> links(pieces.size());
 	const float eps = 1e-5f;
 	for (int i = 0; i < (int)pieces.size(); i++) {
-		if (!tiles[i]) {
+		if (!tiles[i].axis) {
 			continue;
 		}
-		const int axis = tiles[i] - 1;
+		const Tile &tile = tiles[i];
+		const int axis = tile.axis - 1;
 		for (int f : pieces[i].faces) {
 			const Face &face = m.faces[f];
 			float center = 0;
@@ -1021,19 +1050,33 @@ void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<i
 				const End &other = entry.first->second;
 				const int t = other.piece;
 				const Face &prev = m.faces[pieces[t].faces.front()];
-				if (t == i || tiles[t] != tiles[i] || inside * other.interior >= 0 ||
-						face.material != prev.material || face.hs_atlas != prev.hs_atlas || face.hs_cell != prev.hs_cell ||
-						std::fabs(a[1 - axis] - other.a[1 - axis]) > eps || std::fabs(b[1 - axis] - other.b[1 - axis]) > eps) {
+				if (t == i || tiles[t].axis != tile.axis || std::fabs(inside) <= eps || std::fabs(other.interior) <= eps ||
+						face.material != prev.material || face.hs_atlas != prev.hs_atlas || face.hs_cell != prev.hs_cell) {
 					continue;
 				}
-				const float shift = a[axis] - other.a[axis];
-				links[i].push_back({ t, shift });
-				links[t].push_back({ i, -shift });
+				const int fixed = 1 - axis;
+				const bool flip = std::fabs(a[fixed] - other.a[fixed]) > eps || std::fabs(b[fixed] - other.b[fixed]) > eps;
+				if (flip && (std::fabs(a[fixed] + other.a[fixed] - 2 * tile.center) > eps ||
+						std::fabs(b[fixed] + other.b[fixed] - 2 * tile.center) > eps)) {
+					continue;
+				}
+				const bool reverse = inside * other.interior > 0;
+				// Flipping both axes is a half turn. A single flip mirrors the artwork.
+				if ((tile.upright && (axis == 0 ? flip : reverse)) ||
+						(flip != reverse ? !tile.mirror : flip && !tile.rotate)) {
+					continue;
+				}
+				const int sign = reverse ? -1 : 1;
+				const float shift = a[axis] - sign * other.a[axis];
+				links[i].push_back({ t, shift, sign, flip });
+				links[t].push_back({ i, -sign * shift, sign, flip });
 			}
 		}
 	}
 	std::vector<char> visited(pieces.size());
 	std::vector<float> offset(pieces.size());
+	std::vector<int> sign(pieces.size(), 1);
+	std::vector<char> flip(pieces.size());
 	for (int start = 0; start < (int)pieces.size(); start++) {
 		if (visited[start] || links[start].empty()) {
 			continue;
@@ -1045,8 +1088,15 @@ void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<i
 		size_t j = 0;
 		auto join = [&](int from, const Link &link) {
 			if (!visited[link.to]) {
+				const bool next_flip = bool(flip[from]) != link.flip;
+				const int next_sign = sign[from] * link.sign;
+				if (next_flip && next_sign < 0 && !tiles[link.to].rotate) {
+					return;
+				}
 				visited[link.to] = true;
-				offset[link.to] = offset[from] + link.shift;
+				offset[link.to] = offset[from] + sign[from] * link.shift;
+				sign[link.to] = next_sign;
+				flip[link.to] = next_flip;
 				queue.push_back(link.to);
 			}
 		};
@@ -1054,7 +1104,7 @@ void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<i
 			while (j < queue.size()) {
 				const int from = queue[j++];
 				for (const Link &link : links[from]) {
-					if (std::fabs(link.shift) <= eps) {
+					if (link.sign == 1 && !link.flip && std::fabs(link.shift) <= eps) {
 						join(from, link);
 					} else if (!visited[link.to]) {
 						pending.emplace_back(from, link);
@@ -1068,12 +1118,16 @@ void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<i
 			pending.pop_back();
 		} while (true);
 		for (int i : queue) {
-			if (std::fabs(offset[i]) <= eps) {
+			if (sign[i] == 1 && !flip[i] && std::fabs(offset[i]) <= eps) {
 				continue;
 			}
 			for (int f : pieces[i].faces) {
 				for (Vector2 &uv : m.faces[f].uv) {
-					uv[tiles[i] - 1] += offset[i];
+					const int axis = tiles[i].axis - 1;
+					uv[axis] = sign[i] * uv[axis] + offset[i];
+					if (flip[i]) {
+						uv[1 - axis] = 2 * tiles[i].center - uv[1 - axis];
+					}
 				}
 			}
 		}
@@ -1484,7 +1538,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 		largest_piece = std::max(largest_piece, std::sqrt(std::max(0.0f, P.w * P.h)));
 	}
 	// Around the corners (Combine Faces): walls of one height side by side (one's right side the next one's left, an
-	// upright edge between them) one run; a strip repeating along U picked for the run's whole length goes on round
+	// upright edge between them) one run; a strip repeating along the run picked for the run's whole length goes on round
 	// the corners, each piece from where the one before it ended.
 	std::vector<int> run_of(pieces.size(), -1);
 	std::vector<float> run_at(pieces.size(), 0.0f); // (meters along the run where the piece starts)
@@ -1573,7 +1627,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 		}
 	}
 	std::vector<int> run_cell(runs.size(), -2); // (-2: not picked yet; -1: none goes round, each piece its own)
-	std::vector<int> tiles(pieces.size());
+	std::vector<Tile> tiles(pieces.size());
 	int done = 0;
 	for (int pi = 0; pi < (int)pieces.size(); pi++) {
 		Piece &P = pieces[pi];
@@ -1591,7 +1645,10 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			largest_cell = std::max(largest_cell, std::sqrt(sizes[i].x * sizes[i].y));
 		}
 		float pw = P.w, ph = P.h;
-		if (!o.world_size) {
+		if (o.world_size) {
+			pw *= P.density_scale;
+			ph *= P.density_scale;
+		} else {
 			for (Vector2 &q : sizes) {
 				q /= largest_cell;
 			}
@@ -1604,7 +1661,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			c = o.force_cell;
 			// (chosen by hand: turned when that fits its shape better, an upright one never)
 			const HotspotRect &R = (*rects)[c];
-			const bool may_turn = R.turn == 2 ? true : R.turn == 1 ? false : (o.turn && R.orient != 1);
+			const bool may_turn = may_rotate(R, o);
 			if (may_turn && R.tile) {
 				turned = !nearly_square(pw, ph) && turn_strip(R.tile, pw, ph);
 			} else if (may_turn) {
@@ -1627,17 +1684,32 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			if (run_cell[run] == -2) {
 				const Piece &P0 = pieces[runs[run][0]];
 				float total = 0.0f;
+				double area = 0;
 				for (int i : runs[run]) {
-					total += pieces[i].w;
+					const Piece &part = pieces[i];
+					total += part.w;
+					area += part.w * part.h * part.density_scale * part.density_scale;
 				}
+				const float scale = o.world_size ? std::sqrt(area / (total * P0.h)) : 1.0f / largest_piece;
 				bool t_run = false;
 				int rc = o.force_cell >= 0 && o.force_cell < (int)rects->size() ? o.force_cell :
-						pick(*rects, o.world_size ? total : total / largest_piece, o.world_size ? P0.h : P0.h / largest_piece, P0.kind, P0.side, P0.lock, std::max(total, P0.h), o, sizes, P0.seed, t_run, false);
-				run_cell[run] = rc >= 0 && (*rects)[rc].tile == 1 && !t_run ? rc : -1;
+						pick(*rects, total * scale, P0.h * scale, P0.kind, P0.side, P0.lock, std::max(total, P0.h), o, sizes, P0.seed, t_run, false);
+				if (rc >= 0 && (*rects)[rc].tile) {
+					const HotspotRect &cell = (*rects)[rc];
+					if (nearly_square(total, P0.h)) {
+						// No dominant axis. Prefer continuity around the corners.
+						t_run = may_rotate(cell, o) && cell.tile == 2;
+					} else if (o.force_cell >= 0) {
+						t_run = may_rotate(cell, o) && turn_strip(cell.tile, total, P0.h);
+					}
+					run_cell[run] = cell.tile == (t_run ? 2 : 1) ? rc : -1;
+				} else {
+					run_cell[run] = -1;
+				}
 			}
 			if (run_cell[run] >= 0) {
 				c = run_cell[run];
-				turned = false;
+				turned = (*rects)[c].tile == 2;
 				run_from = run_at[pi];
 			}
 		}
@@ -1645,7 +1717,10 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			continue;
 		}
 		const HotspotRect &R = (*rects)[c];
-		tiles[pi] = R.tile;
+		if (R.tile == 1 || R.tile == 2) {
+			tiles[pi] = { R.tile, R.r.get_center()[2 - R.tile], R.mirror,
+				may_rotate(R, o), R.orient == 1 };
+		}
 		// (kept off the cell's edges by its padding)
 		Rect2 rr = R.r;
 		const Vector2 pad = R.padding.min(rr.size * 0.45f);
@@ -1688,7 +1763,8 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 					uv.x = rr.position.x + (s.x * lu + std::max(0.0f, run_from)) * k; // (in a run: from where the last piece ended)
 				} else if (R.tile == 2) {
 					const float k = rr.size.x / (uv_ratio * std::max(1e-6f, lu));
-					uv.y = rr.position.y + s.y * lv * k;
+					// A quarter turn maps increasing wall distance to decreasing V.
+					uv.y = rr.position.y + (s.y * lv - (run_from >= 0 ? run_from + lv : 0.0f)) * k;
 				}
 				F.uv[i] = uv;
 			}
@@ -1704,7 +1780,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			done++;
 		}
 	}
-	if (o.islands && std::count_if(tiles.begin(), tiles.end(), [](int tile) { return tile != 0; }) > 1) {
+	if (o.islands && std::count_if(tiles.begin(), tiles.end(), [](const Tile &tile) { return tile.axis != 0; }) > 1) {
 		stitch_tiles(m, pieces, tiles, o.seams);
 	}
 	return done;

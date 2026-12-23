@@ -3938,6 +3938,17 @@ func _test_hotspot_layouts() -> void:
 	var lower := patch.get_face_uvs(0)
 	var upper := patch.get_face_uvs(1)
 	check(lower[2].is_equal_approx(upper[1]) and lower[3].is_equal_approx(upper[0]), "hotspot: vertical repeats join across a bend")
+	# Opposite random reflections must agree at both ends of the edge.
+	atlas.set_cell_value(0, "mirror", true)
+	var joined := true
+	for seed_value in range(16):
+		patch.hotspot_seed = seed_value
+		patch.randomize_hotspots(PackedInt32Array(), false)
+		lower = patch.get_face_uvs(0)
+		upper = patch.get_face_uvs(1)
+		joined = joined and lower[2].is_equal_approx(upper[1]) and lower[3].is_equal_approx(upper[0])
+	check(joined, "hotspot: mirrored repeats align both ends at a bend")
+	atlas.set_cell_value(0, "mirror", false)
 	patch.set_edge_attributes(2, 3, true, false, 0.0, 0.0)
 	patch.randomize_hotspots()
 	check(not patch.get_face_uvs(0)[2].is_equal_approx(patch.get_face_uvs(1)[1]), "hotspot: a marked seam stops vertical repeats")
@@ -3991,6 +4002,28 @@ func _test_hotspot_matching() -> void:
 	var atlas := HewnHotspotAtlas.new()
 	atlas.texture = ImageTexture.create_from_image(Image.create(64, 64, false, Image.FORMAT_RGBA8))
 	panel.hotspot_atlas = atlas
+	var patch := HewnMesh3D.new()
+	patch.clear_mesh()
+	patch.hotspot_atlas = atlas
+	patch.hotspot_weight = 1.0
+	atlas.cells = [Rect2(0, 0, 0.4, 1), Rect2(0.4, 0, 0.6, 1)]
+	for p in [Vector3(-1,-1,1), Vector3(1,-1,-1), Vector3(1,1,1), Vector3(-1,1,-1)]:
+		patch.add_vertex(p)
+	patch.add_face([0,1,2,3])
+	patch.randomize_hotspots(PackedInt32Array(), false, 21.0)
+	check(patch.get_face_hotspot(0) == 1, "hotspot: warped surface needs more pixels than its projection")
+	patch.clear_mesh()
+	for p in [Vector3.ZERO, Vector3.RIGHT, Vector3.UP]:
+		patch.add_vertex(p)
+	patch.add_face([0,1,2])
+	patch.scale = Vector3(2, 1, 1)
+	patch.randomize_hotspots(PackedInt32Array(), false, 35.0)
+	check(patch.get_face_hotspot(0) == 1, "hotspot: half-filled triangle preserves density at nonuniform scale")
+	atlas.set_cell_value(1, "padding", 10.0)
+	patch.randomize_hotspots(PackedInt32Array(), false, 35.0)
+	check(patch.get_face_hotspot(0) == 0, "hotspot: exclude padding from usable pixels")
+	atlas.set_cell_value(1, "padding", 0.0)
+	patch.free()
 	check(panel.hotspot_spread == 0.0, "hotspot: exact matches by default")
 	# At 32 px/m the first cell matches shape and the second matches area.
 	atlas.cells = [Rect2(0, 0, 0.35, 0.35), Rect2(0.375, 0, 0.625, 0.4)]
@@ -4359,7 +4392,7 @@ func _test_hotspot_round_corners() -> void:
 		check(is_equal_approx(along, 8.0 * across) and is_equal_approx(across, 48.0), "hotspot: repeat along the band %s" % pixels)
 		panel.free()
 	var corners := func(b: HewnMesh3D) -> Array:
-		# [corners where the walls' U meet, upright corners of two walls]
+		# [continuous corners, upright corners of two walls]
 		var verts := b.get_vertices()
 		var walls := []
 		for f in b.get_face_count():
@@ -4379,7 +4412,7 @@ func _test_hotspot_round_corners() -> void:
 					var kb := fb.find(fa[ka])
 					if kb >= 0:
 						shared += 1
-						same = same and absf(ua[ka].x - ub[kb].x) < 1e-3
+						same = same and ua[ka].distance_to(ub[kb]) < 1e-3
 				if shared == 2:
 					all += 1
 					if same:
@@ -4397,6 +4430,28 @@ func _test_hotspot_round_corners() -> void:
 	b.randomize_hotspots(PackedInt32Array(), false)
 	var r2: Array = corners.call(b)
 	check(r2[0] <= 1, "Combine Faces off: each wall starts the strip again (%d corners meet)" % r2[0])
+	var vertical := HewnHotspotAtlas.new()
+	vertical.texture = at.texture
+	vertical.cut(true, 0.5)
+	for c in vertical.get_cell_count():
+		vertical.set_cell_tiling(c, HewnHotspotAtlas.TILE_V)
+		vertical.set_cell_value(c, "turn", 2)
+	b.hotspot_atlas = vertical
+	b.hotspot_combine = true
+	b.set_shape_param("height", 4.0)
+	var continuous := true
+	for seed_value in range(12):
+		b.hotspot_seed = seed_value
+		b.randomize_hotspots(PackedInt32Array(), false)
+		continuous = continuous and corners.call(b)[0] == 3
+	check(continuous, "hotspot: rotated V band around four short walls has one seam")
+	b.set_shape_param("height", 10.0)
+	b.randomize_hotspots(PackedInt32Array(), false)
+	check(corners.call(b)[0] == 3, "hotspot: square wall run favours continuous V repeats")
+	for c in vertical.get_cell_count():
+		vertical.set_cell_value(c, "turn", 1)
+	b.randomize_hotspots(PackedInt32Array(), false)
+	check(corners.call(b)[0] < 3, "hotspot: V band respects disabled rotation")
 	b.free()
 
 
