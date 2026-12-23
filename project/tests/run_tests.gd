@@ -5468,6 +5468,10 @@ func _test_fbx() -> void:
 	var doc := FBXDocument.new()
 	var st := FBXState.new()
 	var read := doc.append_from_file(path, st) if err == OK else ERR_CANT_OPEN
+	if read == OK:
+		var imported := doc.generate_scene(st)
+		if imported:
+			imported.free()
 	var box_at := Vector3.INF
 	for gn in st.get_nodes():
 		if gn.resource_name == "Box":
@@ -6858,6 +6862,7 @@ func _test_bake_optimize() -> void:
 	scene_copy.free()
 	# scatter: its tags on the copies and their bodies
 	var sc2 := HewnScatter3D.new()
+	check(sc2.chunk_size == 32.0, "scatter: chunks of 32 m by default")
 	root.add_child(sc2)
 	var smesh := BoxMesh.new()
 	sc2.meshes = [smesh]
@@ -6865,7 +6870,6 @@ func _test_bake_optimize() -> void:
 	sc2.collisions = [1]
 	sc2.game_metadata = {"kind": "rock"}
 	sc2.game_groups = PackedStringArray(["rocks"])
-	check(HewnScatter3D.new().chunk_size == 32.0, "scatter: chunks of 32 m by default")
 	sc2.free()
 
 
