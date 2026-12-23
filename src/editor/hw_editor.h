@@ -477,6 +477,7 @@ public:
 // ------------------------------------------------------------------ main dock
 
 class HewnDock : public EditorDock {
+	friend class HewnEditor;
 	GDCLASS(HewnDock, EditorDock)
 	friend class HewnHotspotCanvas;
 	friend class HewnUVCanvas;
@@ -1163,6 +1164,7 @@ struct HwPaintSurface {
 class HewnMCPServer;
 
 class HewnEditorPlugin : public EditorPlugin {
+	friend class HewnEditor;
 	GDCLASS(HewnEditorPlugin, EditorPlugin)
 	friend class HewnMCPServer;
 	HewnMCPServer *mcp = nullptr; // (Editor Settings > Hewn > MCP: on, the server)

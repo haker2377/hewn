@@ -1,3 +1,4 @@
+#include "hw_api.h"
 // Menus: right-click context menu per element mode, X delete menu, P separate, M merge,
 // mirror; and the "value" modal operations (vertex bevel, push/pull, shrink/fatten, shear, offset edge slide).
 #include "hw_editor.h"
@@ -90,6 +91,7 @@ void HewnEditorPlugin::_show_menu(Camera3D *p_cam, const String &p_title, const 
 		last_index = p_title.is_empty() ? 0 : 1; // first item
 	}
 	localize(op_menu);
+	hw_api::context(op_menu, p_title);
 	// the menu opens with the item used last time under the cursor. Item heights follow
 	// PopupMenu's own layout (text / separator height + v_separation).
 	const int vsep = op_menu->get_theme_constant("v_separation");

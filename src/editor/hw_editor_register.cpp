@@ -1,3 +1,4 @@
+#include "hw_api.h"
 #include "hw_scatter_dock.h"
 #include "hw_editor_register.h"
 
@@ -14,6 +15,7 @@
 using namespace godot;
 
 void hw_editor_register() {
+	hw_api::start();
 	GDREGISTER_INTERNAL_CLASS(HewnGizmoPlugin);
 	GDREGISTER_INTERNAL_CLASS(HewnEntityGizmoPlugin);
 	GDREGISTER_INTERNAL_CLASS(HewnUVCanvas);
@@ -38,4 +40,5 @@ void hw_editor_register() {
 }
 
 void hw_editor_unregister() {
+	hw_api::stop();
 }

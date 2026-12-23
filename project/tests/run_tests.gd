@@ -224,7 +224,30 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
+func _test_mesh_api() -> void:
+	var m := make(1)
+	m.select_faces([0, 0, 2, -1, 999])
+	check(m.get_selected_faces() == PackedInt32Array([0, 2]), "API: ordered unique faces")
+	m.invert_selection()
+	check(m.get_selected_faces().size() == 4, "API: invert faces")
+	m.select_vertices([0, 1])
+	check(m.get_selected_vertices().size() == 2 and m.get_selected_faces().is_empty(), "API: replace selection")
+	var face := m.get_face(0)
+	m.select_edges([face[0], face[1], face[1], face[0], -1, 123, 1])
+	check(m.get_selected_edges().size() == 2, "API: unique edge pairs")
+	m.select_all()
+	check(m.get_selected_vertices().size() == 8 and m.get_selected_edges().size() == 24 and m.get_selected_faces().size() == 6, "API: select all")
+	m.deselect_all()
+	check(m.get_selected_edges().is_empty() and m.get_selected_vertices().is_empty() and m.get_selected_faces().is_empty(), "API: clear selection")
+	var v := m.get_vertices()
+	check(not m.set_vertex_positions([0, 100], [Vector3.ZERO, Vector3.ZERO]) and m.get_vertices() == v, "API: invalid batch is atomic")
+	check(not m.set_vertex_positions([0], []) and not m.set_vertex_positions([0], [Vector3(INF, 0, 0)]), "API: reject invalid positions")
+	check(m.set_vertex_positions([0, 1], [v[0] + Vector3.UP, v[1] + Vector3.UP]) and m.get_vertices()[1] == v[1] + Vector3.UP, "API: batch positions")
+	m.free()
+
+
 func _run() -> void:
+	_test_mesh_api()
 	# --- shapes: closed ones with expected genus
 	var solids := {1: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 1, 8: 1, 9: 0, 10: 0, 11: 0, 12: 0, 13: 0, 14: 0, 16: 0}
 	for s in solids:

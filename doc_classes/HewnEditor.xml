@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HewnEditor" inherits="Object">
+	<brief_description>Editor singleton for extending Hewn from an EditorPlugin.</brief_description>
+	<description>Editor singleton for extending Hewn from an EditorPlugin.</description>
+	<methods>
+		<method name="add_menu_item">
+			<return type="bool" />
+			<param index="0" name="path" type="String" />
+			<param index="1" name="title" type="String" />
+			<param index="2" name="callback" type="Callable" />
+			<param index="3" name="options" type="Dictionary" default="{}" />
+			<description>Add an item to Mesh, Select, Vertex, Edge, Face, Object, Context (right click), Add or UV. Use a slash for submenus. The callback takes no arguments. Options accept icon (Texture2D), tooltip (String), visible and enabled (bool or zero-argument Callable), and owner (Node, defaults to the callback target). Registrations are removed when the owner leaves the tree.</description>
+		</method>
+		<method name="remove_menu_item">
+			<return type="void" />
+			<param index="0" name="path" type="String" />
+			<param index="1" name="title" type="String" />
+			<description>Remove a menu command by its original path and title.</description>
+		</method>
+		<method name="add_tool_button">
+			<return type="bool" />
+			<param index="0" name="title" type="String" />
+			<param index="1" name="callback" type="Callable" />
+			<param index="2" name="options" type="Dictionary" default="{}" />
+			<description>Add a command to the left toolbar. Options are the same as for [method add_menu_item].</description>
+		</method>
+		<method name="remove_tool_button">
+			<return type="void" />
+			<param index="0" name="title" type="String" />
+			<description>Remove a toolbar command.</description>
+		</method>
+		<method name="add_tab">
+			<return type="bool" />
+			<param index="0" name="title" type="String" />
+			<param index="1" name="control" type="Control" />
+			<param index="2" name="owner" type="Node" default="null" />
+			<description>Attach an unparented control to the right dock. Pass the plugin as owner for automatic removal. The caller owns the control and must free it.</description>
+		</method>
+		<method name="remove_tab">
+			<return type="void" />
+			<param index="0" name="title" type="String" />
+			<description>Detach a tab without freeing its control.</description>
+		</method>
+		<method name="register_action">
+			<return type="bool" />
+			<param index="0" name="path" type="String" />
+			<param index="1" name="title" type="String" />
+			<param index="2" name="callback" type="Callable" />
+			<param index="3" name="key" type="int" default="0" />
+			<param index="4" name="options" type="Dictionary" default="{}" />
+			<description>Register a shortcut in the 3D viewport. Use a unique path and a physical key combined with modifier masks, or zero to leave it unbound. Options accept owner, visible and enabled.</description>
+		</method>
+		<method name="unregister_action">
+			<return type="void" />
+			<param index="0" name="path" type="String" />
+			<description>Stop dispatching the shortcut. User remappings are preserved.</description>
+		</method>
+		<method name="get_mode">
+			<return type="String" />
+			<description>Return object, edit, curve, sculpt, vertex_paint, texture_paint, weight_paint, pose, rig or disabled.</description>
+		</method>
+		<method name="get_selection_mode">
+			<return type="int" />
+			<description>Return 0 for object, 1 for vertex, 2 for edge or 3 for face.</description>
+		</method>
+		<method name="get_tool">
+			<return type="int" />
+			<description>Return the current tool column index, or -1 when disabled.</description>
+		</method>
+		<method name="get_active_mesh">
+			<return type="HewnMesh3D" />
+			<description>Return the active mesh or null.</description>
+		</method>
+		<method name="get_selected_meshes">
+			<return type="HewnMesh3D[]" />
+			<description>Return selected meshes, including meshes being edited.</description>
+		</method>
+		<method name="get_cursor_position">
+			<return type="Vector3" />
+			<description>Return the 3D cursor in world space.</description>
+		</method>
+		<method name="set_cursor_position">
+			<return type="void" />
+			<param index="0" name="position" type="Vector3" />
+			<description>Set the 3D cursor in world space.</description>
+		</method>
+		<method name="get_grid_size">
+			<return type="float" />
+			<description>Return the move increment.</description>
+		</method>
+		<method name="set_grid_size">
+			<return type="void" />
+			<param index="0" name="size" type="float" />
+			<description>Set a positive move increment.</description>
+		</method>
+		<method name="is_snap_enabled">
+			<return type="bool" />
+			<description>Return whether snapping is enabled.</description>
+		</method>
+		<method name="set_snap_enabled">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>Toggle snapping.</description>
+		</method>
+		<method name="is_uv_locked">
+			<return type="bool" />
+			<description>Return whether UV lock is enabled.</description>
+		</method>
+		<method name="set_uv_locked">
+			<return type="void" />
+			<param index="0" name="locked" type="bool" />
+			<description>Toggle UV lock.</description>
+		</method>
+		<method name="begin_action">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>Start a synchronous mesh edit. Nested actions are rejected. Always finish with commit_action or cancel_action.</description>
+		</method>
+		<method name="track_mesh">
+			<return type="bool" />
+			<param index="0" name="mesh" type="HewnMesh3D" />
+			<description>Capture a mesh in the edited scene before changing it. Repeat for each affected mesh. Tracking the same mesh twice keeps the original state.</description>
+		</method>
+		<method name="cancel_action">
+			<return type="void" />
+			<description>Restore tracked meshes and selection without adding a history entry.</description>
+		</method>
+		<method name="commit_action">
+			<return type="bool" />
+			<description>Record all changed mesh states and selections as one undo step. Return false for empty or invalid actions.</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="mode_changed">
+			<param index="0" name="mode" type="String" />
+			<param index="1" name="selection_mode" type="int" />
+			<description>Editor or element mode changed.</description>
+		</signal>
+		<signal name="selection_changed">
+			<description>Selection was refreshed. Changes are grouped per frame.</description>
+		</signal>
+		<signal name="active_mesh_changed">
+			<param index="0" name="mesh" type="HewnMesh3D" />
+			<description>The active mesh changed or became null.</description>
+		</signal>
+		<signal name="mesh_changed">
+			<param index="0" name="mesh" type="HewnMesh3D" />
+			<description>An edited mesh was rebuilt.</description>
+		</signal>
+		<signal name="tool_changed">
+			<param index="0" name="tool" type="int" />
+			<description>Active tool changed.</description>
+		</signal>
+		<signal name="cursor_changed">
+			<param index="0" name="position" type="Vector3" />
+			<description>The 3D cursor moved.</description>
+		</signal>
+		<signal name="operation_finished">
+			<param index="0" name="name" type="String" />
+			<description>A history operation was recorded in the edited scene.</description>
+		</signal>
+	</signals>
+</class>

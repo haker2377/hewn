@@ -5,7 +5,8 @@ windows, edit vertices, edges and faces, set up textures and UVs, paint vertex c
 characters, and export the result.
 
 **Manual:** [docs/manual_en.md](docs/manual_en.md)\
-**Ru Manual:** [docs/manual_ru.md](docs/manual_ru.md)
+**Ru Manual:** [docs/manual_ru.md](docs/manual_ru.md)\
+**GDScript API** [English](docs/api.md) / [RU](docs/api_ru.md)
 
 Hewn is an **editor-only plugin**: your exported game does not need it. On export its nodes become plain Godot
 nodes (`MeshInstance3D` with `StaticBody3D` collision, `Path3D`, `MultiMeshInstance3D`...).

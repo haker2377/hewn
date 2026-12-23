@@ -136,6 +136,7 @@ func _probe() -> void:
 
 # HW_SELFTEST=compat exercises editor integration without screen coordinates.
 func _compatibility(scene: Node) -> void:
+	await _test_editor_api(scene)
 	var magnet := godot_snap()
 	check(magnet != null, "3D snap shortcut found")
 	var arr := HewnArrayModifier.new()
@@ -190,6 +191,72 @@ func _compatibility(scene: Node) -> void:
 	scene.remove_child(sk)
 	sk.queue_free()
 	await frames(2)
+
+
+func _test_editor_api(scene: Node) -> void:
+	var a := HewnMesh3D.new()
+	var b := HewnMesh3D.new()
+	for mesh in [a, b]:
+		scene.add_child(mesh)
+		mesh.owner = scene
+		mesh.shape = 1
+		mesh.select_faces([0])
+	await select_node(a)
+	check(HewnEditor.get_active_mesh() == a and a in HewnEditor.get_selected_meshes(), "API: active mesh")
+	var cursor := HewnEditor.get_cursor_position()
+	var changes := []
+	var on_cursor := func(pos): changes.append(pos)
+	HewnEditor.cursor_changed.connect(on_cursor)
+	HewnEditor.set_cursor_position(cursor + Vector3.UP)
+	await frames(2)
+	check(changes.has(cursor + Vector3.UP), "API: cursor changed")
+	HewnEditor.set_cursor_position(cursor)
+	HewnEditor.cursor_changed.disconnect(on_cursor)
+	check(HewnEditor.begin_action("Edit Two Meshes") and not HewnEditor.begin_action("Nested"), "API: reject nested actions")
+	for mesh in [a, b]:
+		check(HewnEditor.track_mesh(mesh), "API: track mesh")
+		mesh.extrude_faces([0], 1.0)
+		HewnEditor.track_mesh(mesh)
+		mesh.deselect_all()
+	check(HewnEditor.commit_action() and a.get_face_count() == 10 and b.get_face_count() == 10, "API: commit")
+	await undo(a)
+	check(a.get_face_count() == 6 and b.get_face_count() == 6 and b.get_selected_faces() == PackedInt32Array([0]), "API: undo geometry and selection")
+	var ur := EditorInterface.get_editor_undo_redo()
+	ur.get_history_undo_redo(ur.get_object_history_id(a)).redo()
+	await frames(2)
+	check(a.get_face_count() == 10 and b.get_face_count() == 10 and a.get_selected_faces().is_empty(), "API: redo both")
+	HewnEditor.begin_action("Cancel")
+	HewnEditor.track_mesh(a)
+	a.select_all()
+	HewnEditor.cancel_action()
+	check(a.get_selected_faces().is_empty(), "API: cancel")
+	await undo(a)
+	var base := EditorInterface.get_base_control()
+	var menu: PopupMenu = base.find_child("HewnMeshMenu", true, false).get_popup().get_node("Face")
+	menu.about_to_popup.emit()
+	var count := menu.item_count
+	var calls := []
+	var callback := func(): calls.append(true)
+	var opts := {"owner": b}
+	check(HewnEditor.add_menu_item("Face/Test", "Example", callback, opts), "API: add menu")
+	check(HewnEditor.add_tool_button("TestTool", callback, opts), "API: add button")
+	var tab := Label.new()
+	check(HewnEditor.add_tab("Example", tab, b) and tab.get_parent() != null, "API: add tab")
+	for i in 2:
+		menu.about_to_popup.emit()
+		check(menu.item_count == count + 1, "API: submenu once")
+		var sub := menu.get_item_submenu_node(count)
+		sub.id_pressed.emit(sub.get_item_id(0))
+	base.find_child("TestTool", true, false).pressed.emit()
+	check(calls.size() == 3, "API: menu and button callbacks")
+	EditorInterface.get_selection().clear()
+	scene.remove_child(b)
+	menu.about_to_popup.emit()
+	check(menu.item_count == count and not tab.get_parent() and not base.find_child("TestTool", true, false), "API: owner cleanup")
+	tab.free()
+	b.free()
+	a.queue_free()
+	await frames(3)
 
 
 func _probe_body(scene: Node) -> void:

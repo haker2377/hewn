@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HewnMesh3D" inherits="MeshInstance3D">
+	<brief_description>Editable Hewn mesh.</brief_description>
+	<description>Editable Hewn mesh.</description>
+	<methods>
+		<method name="get_selected_vertices">
+			<return type="PackedInt32Array" />
+			<description>Return selected vertex indices.</description>
+		</method>
+		<method name="get_selected_edges">
+			<return type="PackedInt32Array" />
+			<description>Return flat vertex pairs for selected edges.</description>
+		</method>
+		<method name="get_selected_faces">
+			<return type="PackedInt32Array" />
+			<description>Return selected face indices in selection order.</description>
+		</method>
+		<method name="select_vertices">
+			<return type="void" />
+			<param index="0" name="indices" type="PackedInt32Array" />
+			<description>Replace the selection with these vertices.</description>
+		</method>
+		<method name="select_edges">
+			<return type="void" />
+			<param index="0" name="indices" type="PackedInt32Array" />
+			<description>Replace the selection with edges given as flat vertex pairs.</description>
+		</method>
+		<method name="select_faces">
+			<return type="void" />
+			<param index="0" name="indices" type="PackedInt32Array" />
+			<description>Replace the selection with these faces.</description>
+		</method>
+		<method name="select_all">
+			<return type="void" />
+			<description>Select all elements.</description>
+		</method>
+		<method name="deselect_all">
+			<return type="void" />
+			<description>Clear the selection.</description>
+		</method>
+		<method name="invert_selection">
+			<return type="void" />
+			<description>Invert vertex, edge and face selections independently.</description>
+		</method>
+		<method name="set_vertex_positions">
+			<return type="bool" />
+			<param index="0" name="indices" type="PackedInt32Array" />
+			<param index="1" name="positions" type="PackedVector3Array" />
+			<description>Set local vertex positions with one rebuild. Return false without editing if lengths differ, indices are invalid or positions are not finite.</description>
+		</method>
+	</methods>
+</class>

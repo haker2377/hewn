@@ -413,6 +413,16 @@ public:
 	void set_state_packed(const PackedByteArray &p_packed);
 	void set_state_holder(const Dictionary &p_holder) { set_state_packed(p_holder.get("p", PackedByteArray())); } // ({"p": packed})
 	// only the selection
+	PackedInt32Array get_selected_vertices() const;
+	PackedInt32Array get_selected_edges() const;
+	PackedInt32Array get_selected_faces() const;
+	void select_vertices(const PackedInt32Array &p_indices);
+	void select_edges(const PackedInt32Array &p_indices);
+	void select_faces(const PackedInt32Array &p_indices);
+	void select_all();
+	void invert_selection();
+	void deselect_all();
+	bool set_vertex_positions(const PackedInt32Array &p_indices, const PackedVector3Array &p_positions);
 	Dictionary get_selection_state() const;
 	void set_selection_state(const Dictionary &p_state);
 

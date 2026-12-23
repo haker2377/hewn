@@ -1,3 +1,4 @@
+#include "hw_api.h"
 // Hewn's keys in Godot's own Editor Settings > Shortcuts (section "Hewn"): stored with the
 // user's editor settings, not in the project. A key the user gave to an action is handed to the tools as
 // that action's built-in key; the built-in key of a changed action is left to Godot.
@@ -143,6 +144,9 @@ void HewnEditorPlugin::_register_shortcuts() {
 int32_t HewnEditorPlugin::_remap_key(Camera3D *p_cam, const Ref<InputEventKey> &p_key) {
 	if (remapping || modal != MODAL_NONE) {
 		return -1; // (inside the tools their own keys stay)
+	}
+	if (hw_api::shortcut(p_key)) {
+		return AFTER_GUI_INPUT_STOP;
 	}
 	Ref<EditorSettings> es = EditorInterface::get_singleton()->get_editor_settings();
 	if (es.is_null()) {

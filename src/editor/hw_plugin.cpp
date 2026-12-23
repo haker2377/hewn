@@ -1,3 +1,4 @@
+#include "hw_api.h"
 // Hewn editor - the plugin: its life, the edited mesh and its modes, the editor settings.
 
 #include "hw_plugin_impl.h"
@@ -154,7 +155,9 @@ void HewnEditorPlugin::_notification(int p_what) {
 		set_process_input(true);
 		set_input_event_forwarding_always_enabled();
 		set_force_draw_over_forwarding_enabled();
+		hw_api::attach(this);
 	} else if (p_what == NOTIFICATION_EXIT_TREE) {
+		hw_api::attach(nullptr);
 		if (mcp) {
 			mcp->stop();
 			mcp->queue_free();
@@ -551,6 +554,7 @@ void HewnEditorPlugin::_make_visible(bool p_visible) {
 
 void HewnEditorPlugin::selection_changed() {
 	HW_PROF("selection_changed");
+	hw_api::selection_changed();
 	HewnMesh3D *n = get_edited();
 	if (n) {
 		sanitize(n->get_data(), n->selection);
@@ -599,6 +603,7 @@ void HewnEditorPlugin::_early_notice() {
 }
 
 void HewnEditorPlugin::_on_history_version() {
+	hw_api::selection_changed();
 	if (last_op == "cut" && !cut_running && redo_panel && redo_panel->is_visible()) {
 		// (something done in another history - the cut's own steps keep its version - and not by the cut: its panel goes)
 		EditorUndoRedoManager *ur = get_undo_redo();
@@ -624,6 +629,7 @@ void HewnEditorPlugin::_on_history_version() {
 }
 
 void HewnEditorPlugin::_on_editor_selection_changed() {
+	hw_api::selection_changed();
 	{
 		// the order things were selected in
 		const TypedArray<Node> now = EditorInterface::get_singleton()->get_selection()->get_selected_nodes();

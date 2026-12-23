@@ -3214,6 +3214,91 @@ void HewnMesh3D::set_state(const Dictionary &p_state) {
 	update_gizmos();
 }
 
+PackedInt32Array HewnMesh3D::get_selected_vertices() const { return to_packed(selection.verts); }
+PackedInt32Array HewnMesh3D::get_selected_edges() const { return edges_to_packed(selection.edges); }
+PackedInt32Array HewnMesh3D::get_selected_faces() const { return to_packed(selection.faces); }
+
+static PackedInt32Array unique_indices(const PackedInt32Array &p_indices, int p_limit) {
+	PackedInt32Array result;
+	std::unordered_set<int> seen;
+	for (int i : p_indices) {
+		if (i >= 0 && i < p_limit && seen.insert(i).second) {
+			result.push_back(i);
+		}
+	}
+	return result;
+}
+
+void HewnMesh3D::select_vertices(const PackedInt32Array &p_indices) {
+	Dictionary state;
+	state["sel_verts"] = unique_indices(p_indices, (int)data.pos.size());
+	set_selection_state(state);
+}
+
+void HewnMesh3D::select_faces(const PackedInt32Array &p_indices) {
+	Dictionary state;
+	state["sel_faces"] = unique_indices(p_indices, (int)data.faces.size());
+	set_selection_state(state);
+}
+
+void HewnMesh3D::select_edges(const PackedInt32Array &p_indices) {
+	hewn::Topology t;
+	t.build(data);
+	std::unordered_set<int> seen;
+	std::vector<hewn::Edge> edges;
+	for (int i = 1; i < p_indices.size(); i += 2) {
+		int id = t.find_edge(p_indices[i - 1], p_indices[i]);
+		if (id >= 0 && seen.insert(id).second) {
+			edges.push_back(t.edges[id]);
+		}
+	}
+	Dictionary state;
+	state["sel_edges"] = edges_to_packed(edges);
+	set_selection_state(state);
+}
+
+void HewnMesh3D::select_all() {
+	hewn::Topology t;
+	t.build(data);
+	selection.verts = hewn::sel::all_verts(data);
+	selection.edges = hewn::sel::all_edges(data, t);
+	selection.faces = hewn::sel::all_faces(data);
+	update_gizmos();
+	emit_signal("selection_restored");
+}
+
+void HewnMesh3D::invert_selection() {
+	hewn::Topology t;
+	t.build(data);
+	selection.verts = hewn::sel::invert_verts(data, selection.verts);
+	selection.edges = hewn::sel::invert_edges(data, t, selection.edges);
+	selection.faces = hewn::sel::invert_faces(data, selection.faces);
+	update_gizmos();
+	emit_signal("selection_restored");
+}
+
+void HewnMesh3D::deselect_all() {
+	set_selection_state(Dictionary());
+}
+
+bool HewnMesh3D::set_vertex_positions(const PackedInt32Array &p_indices, const PackedVector3Array &p_positions) {
+	if (p_indices.size() != p_positions.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_indices.size(); i++) {
+		if (p_indices[i] < 0 || p_indices[i] >= (int)data.pos.size() || !p_positions[i].is_finite()) {
+			return false;
+		}
+	}
+	for (int i = 0; i < p_indices.size(); i++) {
+		data.pos[p_indices[i]] = p_positions[i];
+	}
+	if (!p_indices.is_empty()) {
+		commit();
+	}
+	return true;
+}
+
 Dictionary HewnMesh3D::get_selection_state() const {
 	Dictionary d;
 	d["sel_verts"] = to_packed(selection.verts);
@@ -5373,6 +5458,16 @@ void HewnMesh3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_state_packed", "packed"), &HewnMesh3D::set_state_packed);
 	ClassDB::bind_method(D_METHOD("set_state_holder", "holder"), &HewnMesh3D::set_state_holder);
 	ClassDB::bind_method(D_METHOD("get_state_packed"), &HewnMesh3D::get_state_packed);
+	ClassDB::bind_method(D_METHOD("get_selected_vertices"), &HewnMesh3D::get_selected_vertices);
+	ClassDB::bind_method(D_METHOD("get_selected_edges"), &HewnMesh3D::get_selected_edges);
+	ClassDB::bind_method(D_METHOD("get_selected_faces"), &HewnMesh3D::get_selected_faces);
+	ClassDB::bind_method(D_METHOD("select_vertices", "indices"), &HewnMesh3D::select_vertices);
+	ClassDB::bind_method(D_METHOD("select_edges", "indices"), &HewnMesh3D::select_edges);
+	ClassDB::bind_method(D_METHOD("select_faces", "indices"), &HewnMesh3D::select_faces);
+	ClassDB::bind_method(D_METHOD("select_all"), &HewnMesh3D::select_all);
+	ClassDB::bind_method(D_METHOD("invert_selection"), &HewnMesh3D::invert_selection);
+	ClassDB::bind_method(D_METHOD("deselect_all"), &HewnMesh3D::deselect_all);
+	ClassDB::bind_method(D_METHOD("set_vertex_positions", "indices", "positions"), &HewnMesh3D::set_vertex_positions);
 	ClassDB::bind_method(D_METHOD("get_selection_state"), &HewnMesh3D::get_selection_state);
 	ClassDB::bind_method(D_METHOD("set_selection_state", "state"), &HewnMesh3D::set_selection_state);
 	ADD_SIGNAL(MethodInfo("selection_restored"));

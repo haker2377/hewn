@@ -10,6 +10,7 @@ env.Append(CPPPATH=["src/"])
 sources = Glob("src/*.cpp")
 if env["target"] == "editor":
     sources += Glob("src/editor/*.cpp")
+    sources.append(env.GodotCPPDocData("gen/doc_data.gen.cpp", source=Glob("doc_classes/*.xml")))
 
 if env["platform"] != "windows" or env.get("use_mingw", False):
     env.Append(CXXFLAGS=["-std=c++17"])

@@ -11,3 +11,4 @@ project/addons/hewn/bin/
 project/tests/selftest_scene.tscn
 __pycache__/
 project/tests/perf_scene.tscn
+/gen/doc_data.gen.cpp

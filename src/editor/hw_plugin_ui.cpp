@@ -1,3 +1,4 @@
+#include "hw_api.h"
 // Hewn editor - the tool column and the header menus, the panels beside the view, the 3D cursor, the frame by frame work.
 
 #include "hw_plugin_impl.h"
@@ -384,6 +385,7 @@ void HewnEditorPlugin::_place_left_panels(double p_delta) {
 }
 
 void HewnEditorPlugin::_process(double p_delta) {
+	hw_api::process();
 	_phys_step();
 	if (dock) {
 		dock->update_block_hover();
