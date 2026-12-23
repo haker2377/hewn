@@ -37,7 +37,7 @@ using hw_editor::T;
 namespace {
 const char *HS_ORIENT_GLYPHS[4] = { "\xE2\x80\xA2", "\xE2\x86\x91", "\xE2\x96\xB2", "\xE2\x96\xBC" }; // (any, upwards, floor, ceiling)
 const char *HS_ORIENT_NAMES[4] = { "Any", "Upwards", "Floor", "Ceiling" };
-const char *HS_ORIENT_TIPS[4] = { "Any face, at any rotation", "Near-vertical faces only, kept upright (walls, text)",
+const char *HS_ORIENT_TIPS[4] = { "Any face, at any rotation", "Walls only, kept upright (walls, text)",
 	"Faces looking up, at any rotation", "Faces looking down, at any rotation" };
 } // namespace
 
@@ -651,6 +651,17 @@ void HewnDock::_build_hotspot_tab() {
 	hs_angle->connect("value_changed", callable_mp(this, &HewnDock::_on_hs_setting));
 	HewnDragField::hook_spinbox(hs_angle);
 	row("Combine Face Angle", hs_angle);
+	hs_floor_angle = memnew(SpinBox);
+	hs_floor_angle->set_name("HotspotFloorAngle");
+	hs_floor_angle->set_tooltip_text("Maximum slope from horizontal for floors and ceilings. Steeper surfaces count as walls.");
+	hs_floor_angle->set_min(0);
+	hs_floor_angle->set_max(90);
+	hs_floor_angle->set_step(0.5);
+	hs_floor_angle->set_value_no_signal(10.0); // (the mesh's default: what the revert arrow goes back to)
+	hs_floor_angle->set_suffix(String::utf8("\xC2\xB0"));
+	hs_floor_angle->connect("value_changed", callable_mp(this, &HewnDock::_on_hs_setting));
+	HewnDragField::hook_spinbox(hs_floor_angle);
+	row("Floor / Ceiling Angle", hs_floor_angle);
 	hs_weight = memnew(SpinBox);
 	hs_weight->set_min(0);
 	hs_weight->set_max(1);
@@ -1211,7 +1222,7 @@ void HewnDock::hs_refresh() {
 	hs_cell_tile->set_pressed_no_signal(cell && a->get_cell_tiling(hs_cell) != HewnHotspotAtlas::TILE_NONE);
 	const std::vector<HewnMesh3D *> ms = hs_meshes();
 	HewnMesh3D *n = ms.empty() ? nullptr : ms[0];
-	for (Control *c : { (Control *)hs_auto, (Control *)hs_combine, (Control *)hs_angle, (Control *)hs_weight, (Control *)hs_spread, (Control *)hs_world }) {
+	for (Control *c : { (Control *)hs_auto, (Control *)hs_combine, (Control *)hs_angle, (Control *)hs_floor_angle, (Control *)hs_weight, (Control *)hs_spread, (Control *)hs_world }) {
 		if (BaseButton *bb = Object::cast_to<BaseButton>(c)) {
 			bb->set_disabled(!n);
 		} else if (SpinBox *sb = Object::cast_to<SpinBox>(c)) {
@@ -1222,6 +1233,7 @@ void HewnDock::hs_refresh() {
 		hs_auto->set_pressed_no_signal(n->get_hotspot_auto());
 		hs_combine->set_pressed_no_signal(n->get_hotspot_combine());
 		hs_angle->set_value_no_signal(n->get_hotspot_angle());
+		hs_floor_angle->set_value_no_signal(n->get_hotspot_floor_angle());
 		hs_weight->set_value_no_signal(n->get_hotspot_weight());
 		hs_spread->set_value_no_signal(n->get_hotspot_spread());
 		hs_world->set_pressed_no_signal(n->get_hotspot_world_size());
@@ -1519,7 +1531,9 @@ void HewnDock::_on_hs_toggle(bool p_unused) {
 		ur->add_do_property(n, "hotspot_combine", hs_combine->is_pressed());
 		ur->add_undo_property(n, "hotspot_combine", n->get_hotspot_combine());
 		ur->add_do_property(n, "hotspot_angle", hs_angle->get_value());
+		ur->add_do_property(n, "hotspot_floor_angle", hs_floor_angle->get_value());
 		ur->add_undo_property(n, "hotspot_angle", n->get_hotspot_angle());
+		ur->add_undo_property(n, "hotspot_floor_angle", n->get_hotspot_floor_angle());
 		ur->add_do_property(n, "hotspot_weight", hs_weight->get_value());
 		ur->add_undo_property(n, "hotspot_weight", n->get_hotspot_weight());
 		ur->add_do_property(n, "hotspot_spread", hs_spread->get_value());

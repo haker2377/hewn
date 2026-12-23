@@ -49,6 +49,7 @@ private:
 	bool hotspot_auto = false;
 	bool hotspot_combine = true;
 	float hotspot_angle = 33.0f;
+	float hotspot_floor_angle = 10.0f;
 	float hotspot_weight = 0.1f;
 	float hotspot_spread = 0.0f; // (how much worse a cell may fit and still be picked by chance)
 	bool hotspot_world_size = true;
@@ -484,7 +485,9 @@ public:
 	void set_hotspot_combine(bool p_on) { hotspot_combine = p_on; }
 	bool get_hotspot_combine() const { return hotspot_combine; }
 	void set_hotspot_angle(float p_deg) { hotspot_angle = CLAMP(p_deg, 0.0f, 180.0f); }
+	void set_hotspot_floor_angle(float p_deg) { hotspot_floor_angle = CLAMP(p_deg, 0.0f, 90.0f); }
 	float get_hotspot_angle() const { return hotspot_angle; }
+	float get_hotspot_floor_angle() const { return hotspot_floor_angle; }
 	void set_hotspot_weight(float p_value) { hotspot_weight = CLAMP(p_value, 0.0f, 1.0f); }
 	float get_hotspot_weight() const { return hotspot_weight; }
 	void set_hotspot_spread(float p_value) { hotspot_spread = CLAMP(p_value, 0.0f, 1.0f); }

@@ -39,6 +39,7 @@ struct HotspotOptions {
 	float texture_size = 2.0f; // meters the whole texture spans across (the size of a rectangle in the world)
 	float aspect = 1.0f; // the texture's width / height (down it spans texture_size / aspect)
 	int variant = 0; // the next of the rectangles that fit as well (another look)
+	float floor_angle = 10.0f; // maximum slope from horizontal for floors and ceilings
 	float angle = 33.0f; // degrees: faces bent more than this from each other are not one piece
 	bool seams = true; // pieces are not joined over a seam
 	bool world_size = true; // sizes compared in meters (texture_size); off: each against the largest of its kind

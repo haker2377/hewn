@@ -991,6 +991,7 @@ func _run() -> void:
 	_test_hotspot_round_corners()
 	_test_hotspot_any_kind()
 	_test_hotspot_matching()
+	_test_hotspot_layouts()
 	_test_dyntopo()
 	_test_simplify()
 	_test_remesh()
@@ -3715,6 +3716,88 @@ func _test_sweep_door_frame() -> void:
 		xi = minf(xi, (sw.transform * v).x)
 	check(absf(xo - xi) > 0.05, "sweep: Inside on the other side of the path than Outside (%f, %f)" % [xo, xi])
 	sw.free()
+
+
+func _test_hotspot_layouts() -> void:
+	var atlas := HewnHotspotAtlas.new()
+	atlas.texture = ImageTexture.create_from_image(Image.create(128, 128, false, Image.FORMAT_RGBA8))
+	atlas.cut(true, 0.5)
+	atlas.set_cell_orientation(0, HewnHotspotAtlas.ORIENT_FLOOR)
+	atlas.set_cell_orientation(1, HewnHotspotAtlas.ORIENT_UPWARDS)
+	var slope := make(2)
+	slope.hotspot_atlas = atlas
+	check(slope.hotspot_floor_angle == 10.0, "hotspot: floor and ceiling slope defaults to 10 degrees")
+	for degrees in [9, 10, 11, 30]:
+		slope.rotation_degrees.x = degrees
+		slope.randomize_hotspots()
+		check(slope.get_face_hotspot(0) == (0 if degrees <= 10 else 1), "hotspot: floor slope %d" % degrees)
+	slope.hotspot_floor_angle = 35
+	slope.randomize_hotspots()
+	check(slope.get_face_hotspot(0) == 0, "hotspot: configurable slope in world space")
+	atlas.set_cell_orientation(0, HewnHotspotAtlas.ORIENT_CEILING)
+	slope.rotation_degrees.x = 150
+	slope.randomize_hotspots()
+	check(slope.get_face_hotspot(0) == 0, "hotspot: ceiling uses the same slope")
+	slope.free()
+
+	var patch := HewnMesh3D.new()
+	root.add_child(patch)
+	atlas.set_cell_orientation(0, HewnHotspotAtlas.ORIENT_ANY)
+	atlas.set_cell_enabled(1, false)
+	atlas.set_cell_value(0, "turn", 1)
+	atlas.set_cell_tiling(0, HewnHotspotAtlas.TILE_V)
+	patch.hotspot_atlas = atlas
+	patch.mesh_data = {"positions": PackedVector3Array([Vector3(-1, -2, 0), Vector3(1, -2, 0),
+			Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(1, 1, 1), Vector3(-1, 1, 1)]),
+			"face_sizes": PackedInt32Array([4, 4]), "face_indices": PackedInt32Array([0,1,2,3, 3,2,4,5])}
+	patch.randomize_hotspots()
+	var lower := patch.get_face_uvs(0)
+	var upper := patch.get_face_uvs(1)
+	check(lower[2].is_equal_approx(upper[1]) and lower[3].is_equal_approx(upper[0]), "hotspot: vertical repeats join across a bend")
+	patch.set_edge_attributes(2, 3, true, false, 0.0, 0.0)
+	patch.randomize_hotspots()
+	check(not patch.get_face_uvs(0)[2].is_equal_approx(patch.get_face_uvs(1)[1]), "hotspot: a marked seam stops vertical repeats")
+	patch.free()
+
+	# A folded sheet of triangles, one metre on the left and two on the right.
+	# Its crease must stay one third of the way across the unfolded cell.
+	var sheet := HewnMesh3D.new()
+	root.add_child(sheet)
+	atlas.set_cell_tiling(0, HewnHotspotAtlas.TILE_NONE)
+	sheet.hotspot_atlas = atlas
+	sheet.hotspot_angle = 75
+	sheet.mesh_data = {"positions": PackedVector3Array([Vector3(-1,-1,0), Vector3(0,-1,0), Vector3(1,-1,sqrt(3.0)),
+			Vector3(-1,1,0), Vector3(0,1,0), Vector3(1,1,sqrt(3.0)), Vector3(0,0,0)]),
+			"face_sizes": PackedInt32Array([3,3,3,3,3,3]), "face_indices": PackedInt32Array([0,1,6, 1,2,6, 2,5,6, 5,4,6, 4,3,6, 3,0,6])}
+	sheet.randomize_hotspots()
+	var a := sheet.get_face_uvs(0)
+	var b := sheet.get_face_uvs(1)
+	check(a[1].is_equal_approx(b[0]) and a[2].is_equal_approx(b[2]) and absf(a[0].distance_to(a[1]) / b[0].distance_to(b[1]) - 0.5) < 0.001,
+			"hotspot: conformal sheet keeps the two panel lengths (%s / %s)" % [a, b])
+	sheet.free()
+
+	# The long central edge of a T is tempting, but would create three islands.
+	var tee := make(2)
+	tee.set_shape_param("width", 6.0)
+	tee.set_shape_param("depth", 2.0)
+	tee.set_shape_param("width_segments", 3)
+	tee.set_shape_param("depth_segments", 2)
+	tee.hotspot_atlas = atlas
+	var selected := PackedInt32Array()
+	for f in tee.get_face_count():
+		var c := tee.get_face_center(f)
+		if c.z > 0 or absf(c.x) < 0.1:
+			selected.append(f)
+	tee.choose_hotspot(selected, 0)
+	var area := 0.0
+	for f in selected:
+		var uv := tee.get_face_uvs(f)
+		var twice := 0.0
+		for i in uv.size():
+			twice += uv[i].cross(uv[i - 1])
+		area += absf(twice) * 0.5
+	check(is_equal_approx(area, 1.0), "hotspot: a T fills two half-width cells (%f)" % area)
+	tee.free()
 
 
 func _test_hotspot_matching() -> void:

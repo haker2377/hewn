@@ -4126,6 +4126,7 @@ int HewnMesh3D::_hotspot_apply(const std::vector<int> &p_faces, int p_force_atla
 	}
 	o.islands = hotspot_combine;
 	o.angle = hotspot_angle;
+	o.floor_angle = hotspot_floor_angle;
 	o.weight = hotspot_weight;
 	o.spread = hotspot_spread;
 	o.world_size = hotspot_world_size;
@@ -5424,7 +5425,9 @@ void HewnMesh3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_hotspot_combine", "on"), &HewnMesh3D::set_hotspot_combine);
 	ClassDB::bind_method(D_METHOD("get_hotspot_combine"), &HewnMesh3D::get_hotspot_combine);
 	ClassDB::bind_method(D_METHOD("set_hotspot_angle", "degrees"), &HewnMesh3D::set_hotspot_angle);
+	ClassDB::bind_method(D_METHOD("set_hotspot_floor_angle", "degrees"), &HewnMesh3D::set_hotspot_floor_angle);
 	ClassDB::bind_method(D_METHOD("get_hotspot_angle"), &HewnMesh3D::get_hotspot_angle);
+	ClassDB::bind_method(D_METHOD("get_hotspot_floor_angle"), &HewnMesh3D::get_hotspot_floor_angle);
 	ClassDB::bind_method(D_METHOD("set_hotspot_weight", "value"), &HewnMesh3D::set_hotspot_weight);
 	ClassDB::bind_method(D_METHOD("get_hotspot_weight"), &HewnMesh3D::get_hotspot_weight);
 	ClassDB::bind_method(D_METHOD("set_hotspot_spread", "value"), &HewnMesh3D::set_hotspot_spread);
@@ -5545,6 +5548,7 @@ void HewnMesh3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "hotspot_auto"), "set_hotspot_auto", "get_hotspot_auto");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "hotspot_combine"), "set_hotspot_combine", "get_hotspot_combine");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "hotspot_angle", PROPERTY_HINT_RANGE, "0,180,0.5,degrees"), "set_hotspot_angle", "get_hotspot_angle");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "hotspot_floor_angle", PROPERTY_HINT_RANGE, "0,90,0.5,degrees"), "set_hotspot_floor_angle", "get_hotspot_floor_angle");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "hotspot_weight", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_hotspot_weight", "get_hotspot_weight");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "hotspot_spread", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_hotspot_spread", "get_hotspot_spread");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "hotspot_world_size"), "set_hotspot_world_size", "get_hotspot_world_size");

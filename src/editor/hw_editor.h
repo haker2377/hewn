@@ -640,6 +640,7 @@ class HewnDock : public EditorDock {
 	CheckBox *hs_auto = nullptr;
 	CheckBox *hs_combine = nullptr;
 	SpinBox *hs_angle = nullptr;
+	SpinBox *hs_floor_angle = nullptr;
 	SpinBox *hs_weight = nullptr;
 	SpinBox *hs_spread = nullptr;
 	CheckBox *hs_world = nullptr;

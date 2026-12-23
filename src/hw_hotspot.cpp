@@ -1,4 +1,5 @@
 #include "hw_hotspot.h"
+#include "hw_unwrap.h"
 
 #include <godot_cpp/variant/dictionary.hpp>
 
@@ -152,6 +153,87 @@ struct Piece {
 	bool strip = false; // (a strip of quads: laid out along it, not projected)
 	std::vector<std::vector<Vector2>> flat; // (a strip's: each face's corners laid out, meters; as P.faces)
 };
+
+// Irregular bent patches: solve in world units on a compact triangulation.
+// Keep the original projection if the solve collapses or flips a triangle.
+void lay_conformal(const Mesh &m, Piece &piece, const Basis &basis) {
+	Mesh patch;
+	std::unordered_map<int, int> index;
+	const Vector3 origin = m.pos[m.faces[piece.faces.front()].v.front()];
+	for (int f : piece.faces) {
+		std::vector<Vector3> corners;
+		const Face &face = m.faces[f];
+		for (int v : face.v) {
+			auto entry = index.emplace(v, (int)patch.pos.size());
+			if (entry.second) {
+				patch.pos.push_back(basis.xform(m.pos[v] - origin));
+			}
+			corners.push_back(patch.pos[entry.first->second]);
+		}
+		std::vector<int> tris;
+		triangulate(corners, Vector3(), tris);
+		if (tris.empty()) {
+			return;
+		}
+		for (size_t t = 0; t + 2 < tris.size(); t += 3) {
+			Face tri;
+			for (int j = 0; j < 3; j++) {
+				tri.v.push_back(index.at(face.v[tris[t + j]]));
+			}
+			patch.faces.push_back(std::move(tri));
+		}
+	}
+	std::vector<int> ids(patch.faces.size());
+	std::iota(ids.begin(), ids.end(), 0);
+	unwrap::Layout layout;
+	if (!unwrap::lscm(patch, ids, layout)) {
+		return;
+	}
+	// The solver's pins set an arbitrary rotation. Align to the projected
+	// edges in the least-squares sense so that walls stay upright.
+	Vector2 rotation;
+	std::vector<Vector2> coords(patch.pos.size());
+	std::vector<char> mapped(patch.pos.size());
+	for (int f : ids) {
+		const auto &uv = layout.at(f);
+		const Face &tri = patch.faces[f];
+		const float area = -(uv[1] - uv[0]).cross(uv[2] - uv[0]);
+		if (!std::isfinite(area) || area <= 1e-6f * face_normal_raw(patch, tri).length()) {
+			return;
+		}
+		for (int i = 0; i < 3; i++) {
+			const int j = (i + 1) % 3;
+			coords[tri.v[i]] = uv[i];
+			mapped[tri.v[i]] = true;
+			const Vector3 d = patch.pos[tri.v[j]] - patch.pos[tri.v[i]];
+			const Vector2 projected(d.dot(piece.u_ax), -d.dot(piece.v_ax));
+			const Vector2 e = uv[j] - uv[i];
+			rotation += Vector2(e.dot(projected), e.cross(projected));
+		}
+	}
+	if (std::find(mapped.begin(), mapped.end(), 0) != mapped.end()) {
+		return; // triangulation omitted a collinear corner
+	}
+	const float angle = rotation.angle();
+	Vector2 lo(1e30f, 1e30f), hi(-1e30f, -1e30f);
+	std::vector<std::vector<Vector2>> flat;
+	for (int f : piece.faces) {
+		flat.emplace_back();
+		for (int v : m.faces[f].v) {
+			const Vector2 q = coords[index.at(v)].rotated(angle);
+			if (!q.is_finite()) {
+				return;
+			}
+			flat.back().push_back(q);
+			lo = lo.min(q);
+			hi = hi.max(q);
+		}
+	}
+	piece.flat = std::move(flat);
+	piece.mn = lo;
+	piece.w = hi.x - lo.x;
+	piece.h = hi.y - lo.y;
+}
 
 // A band: faces one after another (each joined to at most two of them, by sides that do not touch - a beam's top bent
 // any way, a spun wall, a cylinder's sides), laid out along it: the sides between them (rungs) across, U the way
@@ -691,28 +773,169 @@ bool split_steps(const Mesh &m, const std::vector<int> &faces, const Basis &basi
 	if (all.full()) {
 		return false;
 	}
-	for (int f : faces) {
-		parent[f] = f;
-	}
-	// Prefer long shared sides. After merging rows, two rows may fit together too.
+	// Compare longest shared sides first, rows first and columns first.
+	// Prefer fewer pieces, then less total seam length.
 	std::stable_sort(joins.begin(), joins.end(), [](const Edge &a, const Edge &b) { return a.length > b.length; });
-	bool merged;
-	do {
-		merged = false;
-		for (const Edge &edge : joins) {
-			const int a = find_root(parent, edge.a), b = find_root(parent, edge.b);
-			if (a == b) {
-				continue;
+	int best_count = (int)faces.size() + 1;
+	double best_seam = 0;
+	std::vector<int> roots;
+	for (int order = 0; order < 3; order++) {
+		if (order > 0) {
+			std::stable_partition(joins.begin(), joins.end(), [&](const Edge &e) {
+				const Patch &a = patches.at(e.a), &b = patches.at(e.b);
+				const Vector2 overlap = a.hi.min(b.hi) - a.lo.max(b.lo);
+				return (overlap.x > overlap.y) == (order == 1);
+			});
+		}
+		for (int f : faces) {
+			parent[f] = f;
+		}
+		auto groups = patches;
+		int count = (int)faces.size();
+		bool merged;
+		do {
+			merged = false;
+			for (const Edge &edge : joins) {
+				const int a = find_root(parent, edge.a), b = find_root(parent, edge.b);
+				if (a == b) {
+					continue;
+				}
+				const Patch both = groups.at(a).joined(groups.at(b));
+				if (both.full()) {
+					parent[b] = a;
+					groups.at(a) = both;
+					merged = true;
+					count--;
+				}
 			}
-			const Patch both = patches.at(a).joined(patches.at(b));
-			if (both.full()) {
-				parent[b] = a;
-				patches.at(a) = both;
-				merged = true;
+		} while (merged);
+		double seam = 0;
+		for (const Edge &e : joins) {
+			if (find_root(parent, e.a) != find_root(parent, e.b)) {
+				seam += std::sqrt(e.length);
 			}
 		}
-	} while (merged);
+		if (count < best_count || (count == best_count && seam < best_seam)) {
+			best_count = count;
+			best_seam = seam;
+			roots.clear();
+			for (int f : faces) {
+				roots.push_back(find_root(parent, f));
+			}
+		}
+	}
+	for (size_t i = 0; i < faces.size(); i++) {
+		parent[faces[i]] = roots[i];
+	}
 	return true;
+}
+
+// Match the ends of tiling pieces after their rotations are known. Only
+// translate along the repeat axis, preserving scale and the other UV axis.
+void stitch_tiles(Mesh &m, const std::vector<Piece> &pieces, const std::vector<int> &tiles, bool seams) {
+	struct End {
+		int piece;
+		Vector2 a, b;
+		float interior;
+	};
+	struct Link {
+		int to;
+		float shift;
+	};
+	std::unordered_map<uint64_t, End> ends;
+	std::vector<std::vector<Link>> links(pieces.size());
+	const float eps = 1e-5f;
+	for (int i = 0; i < (int)pieces.size(); i++) {
+		if (!tiles[i]) {
+			continue;
+		}
+		const int axis = tiles[i] - 1;
+		for (int f : pieces[i].faces) {
+			const Face &face = m.faces[f];
+			float center = 0;
+			for (int k = 0; k < face.size(); k++) {
+				center += face.uv[k][axis];
+			}
+			center /= face.size();
+			for (int k = 0; k < face.size(); k++) {
+				const int j = (k + 1) % face.size();
+				Vector2 a = face.uv[k], b = face.uv[j];
+				if (std::fabs(a[axis] - b[axis]) > eps || std::fabs(a[1 - axis] - b[1 - axis]) <= eps) {
+					continue;
+				}
+				const uint64_t key = ekey(face.v[k], face.v[j]);
+				auto attr = m.edge_attrs.find(key);
+				if (seams && attr != m.edge_attrs.end() && attr->second.seam) {
+					continue;
+				}
+				if (face.v[k] > face.v[j]) {
+					std::swap(a, b);
+				}
+				const float inside = center - a[axis];
+				auto entry = ends.emplace(key, End{ i, a, b, inside });
+				if (entry.second) {
+					continue;
+				}
+				const End &other = entry.first->second;
+				const int t = other.piece;
+				const Face &prev = m.faces[pieces[t].faces.front()];
+				if (t == i || tiles[t] != tiles[i] || inside * other.interior >= 0 ||
+						face.material != prev.material || face.hs_atlas != prev.hs_atlas || face.hs_cell != prev.hs_cell ||
+						std::fabs(a[1 - axis] - other.a[1 - axis]) > eps || std::fabs(b[1 - axis] - other.b[1 - axis]) > eps) {
+					continue;
+				}
+				const float shift = a[axis] - other.a[axis];
+				links[i].push_back({ t, shift });
+				links[t].push_back({ i, -shift });
+			}
+		}
+	}
+	std::vector<char> visited(pieces.size());
+	std::vector<float> offset(pieces.size());
+	for (int start = 0; start < (int)pieces.size(); start++) {
+		if (visited[start] || links[start].empty()) {
+			continue;
+		}
+		// Prefer existing joins to keep a closed loop's original seam.
+		std::vector<int> queue{ start };
+		std::vector<std::pair<int, Link>> pending;
+		visited[start] = true;
+		size_t j = 0;
+		auto join = [&](int from, const Link &link) {
+			if (!visited[link.to]) {
+				visited[link.to] = true;
+				offset[link.to] = offset[from] + link.shift;
+				queue.push_back(link.to);
+			}
+		};
+		do {
+			while (j < queue.size()) {
+				const int from = queue[j++];
+				for (const Link &link : links[from]) {
+					if (std::fabs(link.shift) <= eps) {
+						join(from, link);
+					} else if (!visited[link.to]) {
+						pending.emplace_back(from, link);
+					}
+				}
+			}
+			if (pending.empty()) {
+				break;
+			}
+			join(pending.back().first, pending.back().second);
+			pending.pop_back();
+		} while (true);
+		for (int i : queue) {
+			if (std::fabs(offset[i]) <= eps) {
+				continue;
+			}
+			for (int f : pieces[i].faces) {
+				for (Vector2 &uv : m.faces[f].uv) {
+					uv[tiles[i] - 1] += offset[i];
+				}
+			}
+		}
+	}
 }
 
 // (a cell that may lie a quarter turned: its own setting, else not an upwards one; not a repeating one)
@@ -798,6 +1021,10 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			by_root[find_root(parent, f)].push_back(f);
 		}
 	}
+	const float vertical = std::cos(o.floor_angle * 3.14159265f / 180.0f);
+	auto kind_of = [&](float y) {
+		return std::fabs(y) < 1e-7f || std::fabs(y) + 1e-7f < vertical ? 1 : (y > 0 ? 2 : 3);
+	};
 	std::vector<Piece> pieces;
 	for (auto &kv : by_root) {
 		Piece P;
@@ -825,11 +1052,12 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			const Vector3 fn = nb.xform(face_normal_raw(m, m.faces[f]));
 			area += fn.length();
 			const Vector3 un = fn.length() > 1e-12f ? fn.normalized() : Vector3(0, 1, 0);
-			kinds[un.y > 0.7f ? 2 : un.y < -0.7f ? 3 : 1] += fn.length();
+			kinds[kind_of(un.y)] += fn.length();
 		}
+		const float flatness = area > 1e-12f ? n.length() / area : 1.0f;
 		const bool bent = n.length() < area * 0.5f; // (a ring of faces: its normals cancel out)
 		n = n.length() > 1e-9f ? n.normalized() : Vector3(0, 1, 0);
-		P.kind = n.y > 0.7f ? 2 : n.y < -0.7f ? 3 : 1;
+		P.kind = kind_of(n.y);
 		if (bent) {
 			P.kind = kinds[1] >= kinds[2] && kinds[1] >= kinds[3] ? 1 : kinds[2] >= kinds[3] ? 2 : 3; // (most of its faces')
 		}
@@ -886,6 +1114,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 		P.mn = mn;
 		P.w = mx.x - mn.x;
 		P.h = mx.y - mn.y;
+		bool open = false;
 		{
 			// round: its outline's points (on one edge of the piece only) all on the oval in its rectangle
 			std::unordered_map<uint64_t, int> cnt;
@@ -904,6 +1133,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 					}
 				}
 			}
+			open = !outline.empty();
 			bool round = outline.size() >= 8 && P.w > 1e-5f && P.h > 1e-5f;
 			const Vector2 cen = mn + Vector2(P.w, P.h) * 0.5f;
 			for (const auto &kv : outline) {
@@ -930,17 +1160,6 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			P.mn = fmn;
 			P.w = fmx.x - fmn.x;
 			P.h = fmx.y - fmn.y;
-		}
-		float flatness = 0.0f; // (1: all its faces one way; less: bent)
-		{
-			Vector3 sum;
-			float tot = 0.0f;
-			for (int f : P.faces) {
-				const Vector3 fn = nb.xform(face_normal_raw(m, m.faces[f]));
-				sum += fn;
-				tot += fn.length();
-			}
-			flatness = tot > 1e-12f ? sum.length() / tot : 1.0f;
 		}
 		if (!P.strip && !P.round && flatness < 0.995f && P.faces.size() >= 4 && lay_grid(m, P.faces, p_xf, P.kind, P.flat)) {
 			// a grid of quads (a tube of many rows, a bent wall of many rows): laid out on it, round a tube once
@@ -973,7 +1192,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 				P.h = fmx.y - fmn.y;
 			}
 		}
-		if (!P.strip && !P.round) {
+		if (!P.strip && !P.round && flatness >= 0.99999f) {
 			// bent round a middle: its outline's points on two circles with one middle (a ring's piece, a curved floor,
 			// one face or many), at least a little of the arc: laid out round it, U along the arc, V across
 			std::unordered_map<uint64_t, int> cnt;
@@ -1083,7 +1302,10 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 				}
 			}
 		}
-		pieces.push_back(P);
+		if (open && !P.strip && !P.round && flatness < 0.99999f) {
+			lay_conformal(m, P, p_xf.basis);
+		}
+		pieces.push_back(std::move(P));
 	}
 	// sizes: in meters (the texture's size in the world), or each piece against the largest one and each rectangle
 	// against the largest rectangle (the same look at any scale)
@@ -1113,6 +1335,10 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 				for (int k = 0; k < F.size(); k++) {
 					const int a = F.v[k], b = F.v[(k + 1) % F.size()];
 					const uint64_t key = ekey(a, b);
+					auto attr = m.edge_attrs.find(key);
+					if (o.seams && attr != m.edge_attrs.end() && attr->second.seam) {
+						continue;
+					}
 					auto it = seen.find(key);
 					if (it == seen.end()) {
 						seen[key] = i;
@@ -1177,6 +1403,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 		}
 	}
 	std::vector<int> run_cell(runs.size(), -2); // (-2: not picked yet; -1: none goes round, each piece its own)
+	std::vector<int> tiles(pieces.size());
 	int done = 0;
 	for (int pi = 0; pi < (int)pieces.size(); pi++) {
 		Piece &P = pieces[pi];
@@ -1248,6 +1475,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			continue;
 		}
 		const HotspotRect &R = (*rects)[c];
+		tiles[pi] = R.tile;
 		// (kept off the cell's edges by its padding)
 		Rect2 rr = R.r;
 		const Vector2 pad = R.padding.min(rr.size * 0.45f);
@@ -1270,7 +1498,7 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			for (int i = 0; i < F.size(); i++) {
 				const Vector3 wp = p_xf.xform(m.pos[F.v[i]]);
 				// (a strip: where it was laid out along itself; else projected on the piece's plane)
-				const Vector2 at = P.strip ? P.flat[fk][i] : Vector2(P.u_ax.dot(wp), -P.v_ax.dot(wp));
+				const Vector2 at = !P.flat.empty() ? P.flat[fk][i] : Vector2(P.u_ax.dot(wp), -P.v_ax.dot(wp));
 				Vector2 s((at.x - P.mn.x) / std::max(1e-6f, w), (at.y - P.mn.y) / std::max(1e-6f, h));
 				float lu = w, lv = h; // (meters along the rectangle's U / V)
 				if (turned) {
@@ -1305,6 +1533,9 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 			}
 			done++;
 		}
+	}
+	if (o.islands && std::count_if(tiles.begin(), tiles.end(), [](int tile) { return tile != 0; }) > 1) {
+		stitch_tiles(m, pieces, tiles, o.seams);
 	}
 	return done;
 }

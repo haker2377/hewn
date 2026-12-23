@@ -3115,6 +3115,14 @@ func _hotspot_tab_test() -> void:
 	# the atlas panel: the atlas as a resource field, the one picked in the mesh's list
 	var ppk: EditorResourcePicker = EditorInterface.get_base_control().find_child("HotspotPanelAtlas", true, false)
 	check(ppk != null and ppk.edited_resource == at, "Hotspot Atlas panel: its atlas field shows the mesh's atlas")
+	var slope: SpinBox = tab.find_child("HotspotFloorAngle", true, false)
+	check(slope != null and slope.value == 10.0, "Hotspot tab: floor and ceiling slope defaults to 10 degrees")
+	if slope:
+		slope.value = 25.0
+		await frames(2)
+		check(m.hotspot_floor_angle == 25.0 and m.hotspot_angle == 33.0, "Hotspot tab: slope independent of combine angle")
+		await undo(m)
+		check(m.hotspot_floor_angle == 10.0, "Hotspot tab: undo slope")
 	var rnd: Button = tab.find_child("HotspotRandomise", true, false)
 	rnd.pressed.emit()
 	await frames(2)
