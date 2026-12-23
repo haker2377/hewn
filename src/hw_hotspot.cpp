@@ -590,6 +590,121 @@ bool lay_ribbon(const Mesh &m, int p_face, const Transform3D &p_xf, int p_kind, 
 	return true;
 }
 
+// A planar patch with steps or holes cannot fill one rectangular cell.
+// Keep complete rectangles intact even when their internal edges are irregular.
+bool split_steps(const Mesh &m, const std::vector<int> &faces, const Basis &basis, const std::vector<Vector3> &wn,
+		bool seams, std::vector<int> &parent) {
+	if (faces.size() < 2) {
+		return false;
+	}
+	const Vector3 n = wn[faces.front()];
+	struct Edge {
+		int a, b;
+		float length;
+	};
+	std::unordered_map<uint64_t, int> owner;
+	std::vector<Edge> joins;
+	Vector3 axis;
+	for (int f : faces) {
+		if (wn[f].dot(n) < 0.999999f) {
+			return false; // curved strips and grids have their own layout
+		}
+		const Face &F = m.faces[f];
+		for (int i = 0; i < F.size(); i++) {
+			const int a = F.v[i], b = F.v[(i + 1) % F.size()];
+			const uint64_t k = ekey(a, b);
+			auto it = owner.emplace(k, f);
+			if (!it.second) {
+				auto attr = m.edge_attrs.find(k);
+				if (!seams || attr == m.edge_attrs.end() || !attr->second.seam) {
+					joins.push_back({ it.first->second, f, basis.xform(m.pos[b] - m.pos[a]).length_squared() });
+				}
+				it.first->second = -1;
+			}
+		}
+	}
+	// Only subdivide outlines made of perpendicular runs. Preserve discs and ribbons.
+	for (int f : faces) {
+		const Face &F = m.faces[f];
+		for (int i = 0; i < F.size(); i++) {
+			const int a = F.v[i], b = F.v[(i + 1) % F.size()];
+			if (owner[ekey(a, b)] < 0) {
+				continue;
+			}
+			const Vector3 d = basis.xform(m.pos[b] - m.pos[a]).normalized();
+			if (axis.is_zero_approx()) {
+				axis = d;
+			}
+			const float dot = std::fabs(axis.dot(d));
+			if (dot > 0.0001f && dot < 0.999999f) {
+				return false;
+			}
+		}
+	}
+	const Vector3 across = n.cross(axis);
+	const Vector3 origin = m.pos[m.faces[faces.front()].v[0]];
+	struct Patch {
+		Vector2 lo, hi;
+		double area;
+		Patch joined(const Patch &other) const {
+			return { lo.min(other.lo), hi.max(other.hi), area + other.area };
+		}
+		bool full() const {
+			const Vector2 size = hi - lo;
+			return area >= (double)size.x * size.y * 0.99999;
+		}
+	};
+	std::unordered_map<int, Patch> patches;
+	for (int f : faces) {
+		const Face &F = m.faces[f];
+		auto project = [&](int v) {
+			const Vector3 d = basis.xform(m.pos[v] - origin);
+			return Vector2(axis.dot(d), across.dot(d));
+		};
+		const Vector2 start = project(F.v[0]);
+		Patch patch{ start, start, 0 };
+		Vector2 prev;
+		for (int v : F.v) {
+			const Vector2 q = project(v);
+			patch.lo = patch.lo.min(q);
+			patch.hi = patch.hi.max(q);
+			patch.area += prev.cross(q - start);
+			prev = q - start;
+		}
+		patch.area = std::fabs(patch.area) * 0.5;
+		patches.emplace(f, patch);
+	}
+	Patch all = patches.at(faces.front());
+	for (size_t i = 1; i < faces.size(); i++) {
+		all = all.joined(patches.at(faces[i]));
+	}
+	if (all.full()) {
+		return false;
+	}
+	for (int f : faces) {
+		parent[f] = f;
+	}
+	// Prefer long shared sides. After merging rows, two rows may fit together too.
+	std::stable_sort(joins.begin(), joins.end(), [](const Edge &a, const Edge &b) { return a.length > b.length; });
+	bool merged;
+	do {
+		merged = false;
+		for (const Edge &edge : joins) {
+			const int a = find_root(parent, edge.a), b = find_root(parent, edge.b);
+			if (a == b) {
+				continue;
+			}
+			const Patch both = patches.at(a).joined(patches.at(b));
+			if (both.full()) {
+				parent[b] = a;
+				patches.at(a) = both;
+				merged = true;
+			}
+		}
+	} while (merged);
+	return true;
+}
+
 // (a cell that may lie a quarter turned: its own setting, else not an upwards one; not a repeating one)
 bool R_may_turn_any(const std::vector<HotspotRect> &p_rects, int p_c, const HotspotOptions &o) {
 	if (p_c < 0 || p_c >= (int)p_rects.size()) {
@@ -662,11 +777,24 @@ int apply_hotspots(Mesh &m, const std::vector<int> &p_faces, const std::function
 	for (int f : faces) {
 		by_root[find_root(parent, f)].push_back(f);
 	}
+	bool split = false;
+	for (auto &kv : by_root) {
+		std::sort(kv.second.begin(), kv.second.end());
+		split |= split_steps(m, kv.second, p_xf.basis, wn, o.seams, parent);
+	}
+	if (split) {
+		by_root.clear();
+		for (int f : faces) {
+			by_root[find_root(parent, f)].push_back(f);
+		}
+	}
 	std::vector<Piece> pieces;
 	for (auto &kv : by_root) {
 		Piece P;
 		P.faces = kv.second;
-		std::sort(P.faces.begin(), P.faces.end());
+		if (split) {
+			std::sort(P.faces.begin(), P.faces.end());
+		}
 		// (the same piece the same look however it was found: seeded by its first face and the object's seed)
 		P.seed = (uint32_t)P.faces[0] * 2654435761u + o.seed * 40503u;
 		P.lock = atlases ? m.faces[P.faces[0]].hs_lock : -1;

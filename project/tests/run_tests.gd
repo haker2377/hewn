@@ -3658,6 +3658,35 @@ func _test_hotspot_atlas() -> void:
 	check(one_piece and u0b != u0, "hotspot: a seam splits the plane into two pieces (each its own cell fill)")
 	pl.free()
 
+	# Count full cell footprints, even if both pieces use the same atlas cell.
+	var steps := make(2)
+	steps.set_shape_param("width_segments", 2)
+	steps.set_shape_param("depth_segments", 2)
+	steps.hotspot_atlas = at2
+	steps.hotspot_world_size = false
+	var patch := PackedInt32Array([0, 1, 2, 3])
+	var areas := PackedFloat32Array()
+	for count in [4, 3, 2]:
+		if count == 2:
+			steps.delete_faces(PackedInt32Array([3]))
+			var join := edge_pairs(steps, func(a, b): return is_zero_approx(a.z) and is_zero_approx(b.z) and (a.x + b.x) * steps.get_face_center(0).x > 0)
+			steps.dissolve_edges(join)
+			check(steps.get_face_count() == 2, "hotspot: two adjacent faces of unequal height")
+		patch.resize(count)
+		steps.choose_hotspot(patch, 0)
+		var total := 0.0
+		for f in patch:
+			var uv := steps.get_face_uvs(f)
+			var twice := 0.0
+			for i in uv.size():
+				twice += uv[i].cross(uv[i - 1])
+			total += absf(twice) * 0.5
+		areas.append(total)
+	check(areas[0] > 0.45 and areas[0] <= 0.501, "hotspot: four coplanar quads fill one cell")
+	check(is_equal_approx(areas[1], 2.0 * areas[0]), "hotspot: a missing corner gives two complete rectangles %s" % str(areas))
+	check(is_equal_approx(areas[2], 2.0 * areas[0]), "hotspot: unequal neighbours each fill a cell %s" % str(areas))
+	steps.free()
+
 
 # A sweep along a door frame (up, across, down: in a wall): the profile out of the wall the same way on every side,
 # not twisted on the upright parts; Inside puts it on the other side of the path than Outside.

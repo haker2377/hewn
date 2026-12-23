@@ -192,7 +192,6 @@ public:
 	uint64_t fitted = 0; // (the atlas and image fitted in last: a new one is fitted in once)
 	void fit(); // the whole image in view
 	void fit_if_new();
-	Vector2 move_dir; // (where the mouse went lately: the way a cut goes across)
 	// a press of the left button: a click, or a drag of what it was on
 	Hit press;
 	Vector2 press_pos;
@@ -207,7 +206,7 @@ public:
 	Vector2 to_screen(const Vector2 &p_uv) const;
 	float snap(float p_uv, bool p_along_x) const; // (to the step, when snapping is on)
 	Hit hit_test(const Vector2 &p_pos) const;
-	bool cut_vertical() const; // (a cut a click would make goes down the image)
+	bool cut_vertical(const Rect2 &p_cell) const; // (a cut a click would make goes down the image)
 	void _gui_input(const Ref<InputEvent> &p_event) override;
 };
 

@@ -93,9 +93,10 @@ float HewnHotspotCanvas::snap(float p_uv, bool p_along_x) const {
 	return CLAMP(std::round(p_uv / step) * step, 0.0f, 1.0f);
 }
 
-bool HewnHotspotCanvas::cut_vertical() const {
-	// across the way the mouse last went: going along x picks a place along x, the cut goes down the image
-	return std::fabs(move_dir.x) >= std::fabs(move_dir.y);
+bool HewnHotspotCanvas::cut_vertical(const Rect2 &p_cell) const {
+	const Vector2 lo = mouse - to_screen(p_cell.position);
+	const Vector2 hi = to_screen(p_cell.get_end()) - mouse;
+	return MIN(lo.y, hi.y) <= MIN(lo.x, hi.x);
 }
 
 HewnHotspotCanvas::Hit HewnHotspotCanvas::hit_test(const Vector2 &p_pos) const {
@@ -310,8 +311,8 @@ void HewnHotspotCanvas::_notification(int p_what) {
 		const Vector2 corners[4] = { cu.position, Vector2(cu.get_end().x, cu.position.y), cu.get_end(), Vector2(cu.position.x, cu.get_end().y) };
 		draw_circle(to_screen(corners[h.corner]), 4.0f * es, hl);
 	} else if (h.kind == HIT_BODY) {
-		// the cut a click would make: across the image (Ctrl: this cell), across the way the mouse went
-		const bool v = cut_vertical();
+		// the cut a click would make: across the image (Ctrl: this cell)
+		const bool v = cut_vertical(a->get_cell(h.cell));
 		const Vector2 uv = to_uv(mouse);
 		const float at = snap(v ? uv.x : uv.y, v);
 		const Rect2 cu = ctrl ? a->get_cell(h.cell) : Rect2(0, 0, 1, 1);
@@ -326,10 +327,6 @@ void HewnHotspotCanvas::_gui_input(const Ref<InputEvent> &p_event) {
 	Ref<HewnHotspotAtlas> a = dock->hs_atlas();
 	Ref<InputEventMouseMotion> mm = p_event;
 	if (mm.is_valid()) {
-		const Vector2 d = mm->get_position() - mouse;
-		if (d.length() > 0.5f) {
-			move_dir = move_dir * 0.6f + d.normalized() * 0.4f; // (the way it went lately, not each little jitter)
-		}
 		mouse = mm->get_position();
 		hover = true;
 		if (panning) {
@@ -488,7 +485,7 @@ void HewnHotspotCanvas::_gui_input(const Ref<InputEvent> &p_event) {
 		if (press.kind == HIT_BUTTON) {
 			dock->hs_pick_cell(press.cell); // (its kind: in the list's settings)
 		} else if (press.kind == HIT_BODY) {
-			const bool v = cut_vertical();
+			const bool v = cut_vertical(a->get_cell(press.cell));
 			const Vector2 uv = to_uv(mouse);
 			const float at = snap(v ? uv.x : uv.y, v);
 			dock->hs_cut(v, at, press_ctrl ? press.cell : -1);
@@ -717,7 +714,7 @@ void HewnDock::build_hotspot_atlas_panel(Control *p_parent) {
 	hs_canvas->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	hs_canvas->set_focus_mode(Control::FOCUS_ALL);
 	hs_canvas->set_clip_contents(true);
-	hs_canvas->set_tooltip_text("Click: a cut across the image, across the way the mouse went (Ctrl: this cell only). Drag: move the cell, a cut, "
+	hs_canvas->set_tooltip_text("Click: a cut across the image, perpendicular to the nearest cell edge (Ctrl: this cell only). Drag: move the cell, a cut, "
 								"a corner. Shift + drag: a new cell. The middle button of a cell: picks it. X / Delete: the cut or the "
 								"cell away. Wheel: zoom, middle button: pan, F: all of it in view");
 	h->add_child(hs_canvas);
