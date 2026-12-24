@@ -482,7 +482,17 @@ void HewnEditorPlugin::_ei_apply(const String &p_what, const Variant &p_value) {
 			faces.push_back(f);
 		}
 	}
-	if (p_what == "vx" || p_what == "vy" || p_what == "vz") {
+	if (p_what == "vposition") {
+		Vector3 center;
+		for (int v : verts) {
+			center += m.pos[v];
+		}
+		const Vector3 delta = Vector3(p_value) - center / float(MAX(1, (int)verts.size()));
+		for (int v : verts) {
+			m.pos[v] += delta;
+		}
+		geometry = true;
+	} else if (p_what == "vx" || p_what == "vy" || p_what == "vz") {
 		const int a = p_what == "vx" ? 0 : p_what == "vy" ? 1 : 2;
 		float c = 0.0f;
 		for (int v : verts) {
@@ -572,7 +582,10 @@ void HewnEditorPlugin::_ei_apply(const String &p_what, const Variant &p_value) {
 			}
 		}
 	}
-	n->commit(geometry);
+	// A primitive becomes a custom mesh on the first move. Rebuilding the inspector
+	// now would remove the active field. The drag's undo step sends the notification.
+	const bool defer_shape = geometry && multi_before.empty() && _field_dragging();
+	n->commit(geometry, !defer_shape);
 	end_edit();
 	ei_hash = _ei_state_hash();
 	if (p_what == "fmanual" || p_what == "fmat") {

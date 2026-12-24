@@ -238,7 +238,7 @@ public:
 	const hewn::BuildOut &get_build() const { return last_build; }
 	const hewn::Mesh &get_shown_data() const { return has_eval ? eval_mesh : data; } // with the modifiers
 	const hewn::BuildOut &get_shown_build() const { return has_eval ? eval_build : last_build; }
-	void commit(bool p_geometry_edit = true); // rebuild after editing `data`; geometry edits turn the shape into Custom
+	void commit(bool p_geometry_edit = true, bool p_notify_shape = true); // rebuild after editing `data`; geometry edits turn the shape into Custom
 	// Only vertices moved (same faces): positions and normals shown at once, the rest (UVs, collision, ...) made
 	// again by finish_positions() when the move ends. Falls back to commit() where it can't.
 	void commit_positions();

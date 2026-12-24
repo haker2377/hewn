@@ -4,6 +4,8 @@
 #include <godot_cpp/classes/color_picker.hpp>
 #include <godot_cpp/classes/color_picker_button.hpp>
 #include <godot_cpp/classes/editor_interface.hpp>
+#include <godot_cpp/classes/editor_inspector.hpp>
+#include <godot_cpp/classes/editor_property.hpp>
 #include <godot_cpp/classes/editor_resource_picker.hpp>
 #include <godot_cpp/classes/editor_settings.hpp>
 #include <godot_cpp/classes/grid_container.hpp>
@@ -44,8 +46,9 @@ class HewnSelectionPanel : public VBoxContainer {
 	Button *header = nullptr;
 	VBoxContainer *body = nullptr;
 	GridContainer *vertices = nullptr, *edges = nullptr, *faces = nullptr;
-	Label *position_labels[3] = {};
-	HewnDragField *position[3] = {};
+	EditorProperty *position = nullptr;
+	Vector3 selection_center;
+	bool axis_dragging = false;
 	HewnDragField *vcrease = nullptr, *ecrease = nullptr, *bevel = nullptr, *group = nullptr;
 	CheckBox *seam = nullptr, *sharp = nullptr, *smooth = nullptr, *two_sided = nullptr;
 	ColorPickerButton *color = nullptr;
@@ -53,7 +56,33 @@ class HewnSelectionPanel : public VBoxContainer {
 	OptionButton *slots = nullptr;
 	EditorResourcePicker *material = nullptr;
 
-	static void _bind_methods() {}
+	static void _bind_methods() {
+		ClassDB::bind_method(D_METHOD("get_selection_center"), &HewnSelectionPanel::get_selection_center);
+		ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "selection_center", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "",
+					 "get_selection_center");
+	}
+	void axis_grabbed() {
+		if (!axis_dragging) {
+			axis_dragging = true;
+			HewnDragField::drag_count++;
+		}
+	}
+	void axis_released() {
+		if (axis_dragging) {
+			axis_dragging = false;
+			HewnDragField::drag_count--;
+			hash = 0;
+		}
+	}
+	Vector3 get_selection_center() const { return selection_center; }
+	void center_changed(const StringName &, const Variant &value, const StringName &field, bool) {
+		const Vector3 v = value;
+		if (field == StringName("x") || field == StringName("y") || field == StringName("z")) {
+			apply(v[field == StringName("x") ? 0 : field == StringName("y") ? 1 : 2], String("v") + String(field));
+		} else {
+			apply(v, "vposition");
+		}
+	}
 	Plugin *active() const {
 		auto *p = Plugin::singleton;
 		if (!p || !p->dock || !p->show_selection_inspector || p->mode == Plugin::MODE_OBJECT || p->vpaint || p->sculpt || p->pose || p->rig ||
@@ -141,9 +170,9 @@ class HewnSelectionPanel : public VBoxContainer {
 		control->set_custom_minimum_size(Vector2(62, 0) * EditorInterface::get_singleton()->get_editor_scale());
 		g->add_child(control);
 	}
-	HewnDragField *number(GridContainer *g, const String &key, bool coordinate = false) {
+	HewnDragField *number(GridContainer *g, const String &key) {
 		auto *f = memnew(HewnDragField);
-		f->setup(coordinate ? -1e6 : 0, coordinate || key == "fsmooth" ? 1e6 : 1, coordinate ? 0.001 : 0.01, key == "fsmooth", 0);
+		f->setup(0, key == "fsmooth" ? 1e6 : 1, 0.01, key == "fsmooth", 0);
 		field(g, f, key);
 		f->connect("value_changed", callable_mp(this, &HewnSelectionPanel::set_number).bind(key));
 		return f;
@@ -164,11 +193,20 @@ class HewnSelectionPanel : public VBoxContainer {
 		add_child(header);
 		body = memnew(VBoxContainer);
 		add_child(body);
-		vertices = grid("SelectionVertices");
-		for (int i = 0; i < 3; i++) {
-			position_labels[i] = label(vertices, "");
-			position[i] = number(vertices, String("v") + String::chr('x' + i), true);
+		position = EditorInspector::instantiate_property_editor(this, Variant::VECTOR3, "selection_center", PROPERTY_HINT_RANGE,
+																"-1000000,1000000,0.001,suffix:m", PROPERTY_USAGE_EDITOR);
+		position->set_name("SelectionPosition");
+		position->set_object_and_property(this, "selection_center");
+		position->connect("property_changed", callable_mp(this, &HewnSelectionPanel::center_changed));
+		body->add_child(position);
+		const TypedArray<Node> axes = position->find_children("*", "EditorSpinSlider", true, false);
+		for (int i = 0; i < axes.size(); ++i) {
+			Node *axis = Object::cast_to<Node>(axes[i]);
+			axis->connect("grabbed", callable_mp(this, &HewnSelectionPanel::axis_grabbed));
+			axis->connect("ungrabbed", callable_mp(this, &HewnSelectionPanel::axis_released));
+			axis->connect("tree_exiting", callable_mp(this, &HewnSelectionPanel::axis_released));
 		}
+		vertices = grid("SelectionVertices");
 		color_label = label(vertices, "Color");
 		color = memnew(ColorPickerButton);
 		field(vertices, color, "vcolor");
@@ -239,11 +277,10 @@ class HewnSelectionPanel : public VBoxContainer {
 			crease.add(it == mesh.vert_crease.end() ? 0.f : it->second);
 		}
 		center /= float(ids.size());
-		const char *single[] = {"Position X", "Position Y", "Position Z"};
-		const char *multiple[] = {"Center X", "Center Y", "Center Z"};
-		for (int i = 0; i < 3; i++) {
-			position_labels[i]->set_text(T(ids.size() == 1 ? single[i] : multiple[i]));
-			show_number(position[i], center[i]);
+		selection_center = center;
+		position->set_label(T(ids.size() == 1 ? "Position" : "Selection Center"));
+		if (!axis_dragging) {
+			position->update_property();
 		}
 		show_number(vcrease, crease.value, crease.mixed);
 		std::unordered_set<int> selected(ids.begin(), ids.end());
@@ -341,6 +378,7 @@ class HewnSelectionPanel : public VBoxContainer {
 		const String kind = (int(v) + int(e) + int(f) == 1) ? T(v ? "Vertices" : e ? "Edges" : "Faces") : String();
 		header->set_text(vformat("%s (%d)", T("Selection"), count));
 		header->set_tooltip_text(kind);
+		position->set_visible(v);
 		vertices->set_visible(v);
 		edges->set_visible(e);
 		faces->set_visible(f);

@@ -372,6 +372,11 @@ func _test_selection_panel(scene: Node) -> void:
 		await frames(6)
 		check(mesh.get_face_smoothing(0) == 0 and mesh.get_face_smoothing(1) == 0, "selection panel: flat shading")
 		panel = inspector.find_child("HewnSelection", true, false)
+		# Once the cursor is captured only relative motion advances.
+		group = panel.find_child("Selection_fsmooth", true, false)
+		await field_drag(group, 400.0, true)
+		check(mesh.get_face_smoothing(0) == 40 and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "selection panel: continuous drag")
+		panel = inspector.find_child("HewnSelection", true, false)
 		material = panel.find_child("Selection_fmat", true, false)
 		material.item_selected.emit(1)
 		await frames(6)
@@ -408,13 +413,30 @@ func _test_selection_panel(scene: Node) -> void:
 		picker.color_changed.emit(Color.RED)
 		await frames(5)
 		check(mesh.mesh_data.face_colors[0] == Color.RED and mesh.mesh_data.face_colors[1] == Color.RED and mesh.mesh_data.face_colors[2] != Color.RED, "selection panel: vertex colors")
-		var x := panel.find_child("Selection_vx", true, false) as LineEdit
+		var pos := panel.find_child("SelectionPosition", true, false) as EditorProperty
 		var before := mesh.get_vertex(first[0])
 		var other := mesh.get_vertex(first[1])
-		x.text = str((before.x + other.x) / 2.0 + 1.0)
-		x.text_submitted.emit(x.text)
+		var center := (before + other) / 2.0
+		check(pos.is_visible_in_tree() and pos.get_edited_object().get(pos.get_edited_property()).is_equal_approx(center), "selection panel: center vector")
+		# The first coordinate change converts a primitive to a custom mesh.
+		# The inspector must keep its field alive until release.
+		var axes := pos.find_children("*", "EditorSpinSlider", true, false)
+		var changes := []
+		pos.property_changed.connect(func(_name, value, _axis, _changing): changes.append(value))
+		await field_drag(axes[0], 400.0, true)
+		check(changes.size() > 1 and mesh.get_vertex(first[0]).x > before.x, "selection panel: drag through primitive conversion")
+		await undo(mesh)
+		await frames(9)
+		check(mesh.shape == 1 and mesh.get_vertex(first[0]).is_equal_approx(before), "selection panel: undo whole axis drag")
+		pos = inspector.find_child("SelectionPosition", true, false)
+		pos.emit_changed(pos.get_edited_property(), center + Vector3.RIGHT, &"x")
 		await frames(8)
 		check(mesh.get_vertex(first[0]).is_equal_approx(before + Vector3.RIGHT) and mesh.get_vertex(first[1]).is_equal_approx(other + Vector3.RIGHT), "selection panel: move center")
+		panel = inspector.find_child("HewnSelection", true, false)
+		pos = panel.find_child("SelectionPosition", true, false)
+		pos.emit_changed(pos.get_edited_property(), center + Vector3.ONE)
+		await frames(8)
+		check(mesh.get_vertex(first[0]).is_equal_approx(before + Vector3.ONE) and mesh.get_vertex(first[1]).is_equal_approx(other + Vector3.ONE), "selection panel: set entire vector")
 		panel = inspector.find_child("HewnSelection", true, false)
 		header = panel.find_child("SelectionHeader", true, false)
 		header.button_pressed = false
@@ -4041,7 +4063,7 @@ func cs_drag(from: Vector2, to: Vector2) -> void:
 
 
 # A number field dragged with the mouse: its own input events (press, moves, release), in its coordinates.
-func field_drag(f: Control, dx: float) -> void:
+func field_drag(f: Control, dx: float, fixed_position := false) -> void:
 	var vp := f.get_viewport()
 	var c := f.get_global_rect().get_center()
 	# (the editor's notifications from the tests before cover the bottom of the view: out of the way meanwhile)
@@ -4059,7 +4081,7 @@ func field_drag(f: Control, dx: float) -> void:
 	await frames(1)
 	for i in range(1, 11):
 		var m := InputEventMouseMotion.new()
-		m.position = c + Vector2(dx * i / 10.0, 0)
+		m.position = c + Vector2(dx * (1 if fixed_position else i) / 10.0, 0)
 		m.global_position = m.position
 		m.relative = Vector2(dx / 10.0, 0)
 		m.button_mask = MOUSE_BUTTON_MASK_LEFT

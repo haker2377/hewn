@@ -1629,6 +1629,8 @@ RU = {
     '%d vertices, %d edges, %d faces, %d triangles': 'вершин: %d, рёбер: %d, граней: %d, треугольников: %d',
     'Nothing selected': 'Ничего не выделено',
     'Index': 'Индекс',
+    'Position': 'Позиция',
+    'Selection Center': 'Центр',
     'Position X': 'Позиция X',
     'Position Y': 'Позиция Y',
     'Position Z': 'Позиция Z',

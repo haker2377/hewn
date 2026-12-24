@@ -396,9 +396,6 @@ class HewnDragField : public LineEdit {
 	bool dragging = false;
 	double drag_start = 0.0;
 	float drag_accum = 0.0f;
-	int skip_motion = 0; // events after our own warp: the jump it makes is dropped
-	float warp_dx = 0.0f;
-	Vector2 last_local; // (the last motion's position: the moves are measured from it, a stale one from before a warp dropped)
 	bool typing = false; // entered by a click; until then presses start a drag
 	Vector2 press_window_pos;
 
@@ -438,7 +435,7 @@ public:
 	// can take the mouse focus away from the field)
 	void _input(const Ref<InputEvent> &p_event) override;
 	void _notification(int p_what);
-	void _drag_motion(const Vector2 &p_local, bool p_shift, bool p_ctrl);
+	void _drag_motion(float dx, bool p_shift, bool p_ctrl);
 	void _end_press();
 	bool is_dragging() const { return dragging; }
 	void reset_input() {

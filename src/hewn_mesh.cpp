@@ -881,12 +881,14 @@ void HewnMesh3D::_validate_property(PropertyInfo &p_property) const {
 
 // ------------------------------------------------------------------ build
 
-void HewnMesh3D::commit(bool p_geometry_edit) {
+void HewnMesh3D::commit(bool p_geometry_edit, bool p_notify_shape) {
 	HW_PROF("commit");
 	if (p_geometry_edit && shape != hewn::shapes::CUSTOM) {
 		shape = hewn::shapes::CUSTOM;
 		_shape_lost();
-		notify_property_list_changed();
+		if (p_notify_shape) {
+			notify_property_list_changed();
+		}
 	}
 	if (p_geometry_edit) {
 		_uv_lock_apply();

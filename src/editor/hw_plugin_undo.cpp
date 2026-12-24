@@ -186,6 +186,9 @@ void HewnEditorPlugin::_flush_field_drag() {
 		return;
 	}
 	const Dictionary after = n->get_state();
+	if (field_drag_name == "Element Inspector" && field_drag_before["shape"] != after["shape"]) {
+		n->notify_property_list_changed();
+	}
 	last_commit_before = field_drag_before;
 	last_commit_after = after;
 	EditorUndoRedoManager *ur = get_undo_redo();

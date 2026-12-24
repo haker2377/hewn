@@ -29,7 +29,7 @@ HewnDragField::~HewnDragField() {
 
 // Taken out of the window in the middle of a drag (its panel made again by the change it made): the drag ends here.
 void HewnDragField::_notification(int p_what) {
-	if (p_what == NOTIFICATION_EXIT_TREE && dragging) {
+	if ((p_what == NOTIFICATION_EXIT_TREE || p_what == NOTIFICATION_APPLICATION_FOCUS_OUT) && dragging) {
 		dragging = false;
 		pressed = false;
 		set_process_input(false);
@@ -184,8 +184,6 @@ void HewnDragField::_gui_input(const Ref<InputEvent> &p_event) {
 			dragging = false;
 			drag_accum = 0.0f;
 			press_window_pos = get_viewport()->get_mouse_position();
-			last_local = mb->get_position();
-			skip_motion = 0;
 			accept_event();
 		} else if (pressed) {
 			_end_press();
@@ -195,7 +193,7 @@ void HewnDragField::_gui_input(const Ref<InputEvent> &p_event) {
 	}
 	Ref<InputEventMouseMotion> mm = p_event;
 	if (mm.is_valid() && pressed) {
-		_drag_motion(mm->get_position(), mm->is_shift_pressed(), mm->is_ctrl_pressed());
+		_drag_motion(mm->get_relative().x, mm->is_shift_pressed(), mm->is_ctrl_pressed());
 		if (is_inside_tree()) {
 			accept_event();
 		}
@@ -210,8 +208,7 @@ void HewnDragField::_input(const Ref<InputEvent> &p_event) {
 	Ref<InputEventMouseButton> mb = p_event;
 	Viewport *vp = get_viewport();
 	if (mm.is_valid()) {
-		const Vector2 local = get_global_transform_with_canvas().affine_inverse().xform(mm->get_position());
-		_drag_motion(local, mm->is_shift_pressed(), mm->is_ctrl_pressed());
+		_drag_motion(mm->get_relative().x, mm->is_shift_pressed(), mm->is_ctrl_pressed());
 		if (vp && is_inside_tree()) {
 			vp->set_input_as_handled();
 		}
@@ -242,20 +239,8 @@ void HewnDragField::_end_press() {
 	}
 }
 
-// A move of the held mouse, in the field's coordinates.
-void HewnDragField::_drag_motion(const Vector2 &p_local, bool p_shift, bool p_ctrl) {
-	// The move measured from the last event's position (not its relative motion): after our own warp the
-	// position starts again at the press point, and an event from before the warp (still far off, on
-	// either side) is dropped instead of being taken for a jump.
-	const Vector2 lp = p_local;
-	if (skip_motion > 0) {
-		skip_motion--;
-		if (lp.distance_to(last_local) > 100.0f) {
-			return;
-		}
-	}
-	const float dx = lp.x - last_local.x;
-	last_local = lp;
+// Captured motion continues even when the press was right against the screen edge.
+void HewnDragField::_drag_motion(float dx, bool p_shift, bool p_ctrl) {
 	if (!dragging) {
 		drag_accum += dx;
 	}
@@ -264,9 +249,7 @@ void HewnDragField::_drag_motion(const Vector2 &p_local, bool p_shift, bool p_ct
 		drag_count++;
 		drag_start = value;
 		set_process_input(true); // (from now on every move comes here, the GUI's mouse focus or not)
-		// The cursor is hidden (not captured: the field keeps getting the events) and brought back
-		// next to the press point whenever it wanders off, so the drag never hits the screen edge.
-		Input::get_singleton()->set_mouse_mode(Input::MOUSE_MODE_HIDDEN);
+		Input::get_singleton()->set_mouse_mode(Input::MOUSE_MODE_CAPTURED);
 	}
 	if (!dragging) {
 		return;
@@ -289,16 +272,6 @@ void HewnDragField::_drag_motion(const Vector2 &p_local, bool p_shift, bool p_ct
 		v = std::round(v / s) * s;
 	}
 	_assign(v, true);
-	if (!is_inside_tree()) {
-		return; // (its panel made again by the change: the drag ended, see _notification)
-	}
-	const Vector2 now = get_viewport()->get_mouse_position();
-	if (now.distance_to(press_window_pos) > 150.0f) {
-		warp_dx = press_window_pos.x - now.x;
-		last_local += press_window_pos - now;
-		Input::get_singleton()->warp_mouse(press_window_pos);
-		skip_motion = 6;
-	}
 }
 
 namespace {
