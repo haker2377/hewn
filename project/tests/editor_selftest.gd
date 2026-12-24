@@ -438,6 +438,36 @@ func _test_selection_panel(scene: Node) -> void:
 		await frames(8)
 		check(mesh.get_vertex(first[0]).is_equal_approx(before + Vector3.ONE) and mesh.get_vertex(first[1]).is_equal_approx(other + Vector3.ONE), "selection panel: set entire vector")
 		panel = inspector.find_child("HewnSelection", true, false)
+		pos = panel.find_child("SelectionPosition", true, false)
+		axes = pos.find_children("*", "EditorSpinSlider", true, false)
+		check(axes.size() == 3 and axes.all(func(a): return a.control_state == EditorSpinSlider.CONTROL_STATE_HIDE), "selection panel: no coordinate sliders")
+		var axis := axes[0] as EditorSpinSlider
+		var vp := axis.get_viewport()
+		var prior := mesh.get_vertex(first[0])
+		var expected_x := prior.x + 7.0 - axis.value
+		for down in [true, false]:
+			var btn := InputEventMouseButton.new()
+			btn.button_index = MOUSE_BUTTON_LEFT
+			btn.pressed = down
+			btn.position = axis.get_global_rect().get_center()
+			btn.global_position = btn.position
+			vp.push_input(btn)
+			await frames(3)
+		for code in [KEY_7, KEY_ENTER, KEY_Z]:
+			for down in [true, false]:
+				var k := InputEventKey.new()
+				k.keycode = code
+				k.physical_keycode = code
+				k.unicode = KEY_7 if code == KEY_7 else 0
+				k.pressed = down
+				k.ctrl_pressed = code == KEY_Z
+				vp.push_input(k)
+				await frames(3)
+			await frames(6)
+			if code == KEY_ENTER:
+				check(is_equal_approx(mesh.get_vertex(first[0]).x, expected_x), "selection panel: typed coordinate")
+		check(mesh.get_vertex(first[0]).is_equal_approx(prior), "selection panel: Ctrl+Z after typing")
+		panel = inspector.find_child("HewnSelection", true, false)
 		header = panel.find_child("SelectionHeader", true, false)
 		header.button_pressed = false
 		await frames(4)

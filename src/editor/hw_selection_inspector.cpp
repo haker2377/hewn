@@ -201,7 +201,11 @@ class HewnSelectionPanel : public VBoxContainer {
 		body->add_child(position);
 		const TypedArray<Node> axes = position->find_children("*", "EditorSpinSlider", true, false);
 		for (int i = 0; i < axes.size(); ++i) {
-			Node *axis = Object::cast_to<Node>(axes[i]);
+			auto *axis = Object::cast_to<EditorSpinSlider>(axes[i]);
+			axis->set_control_state(EditorSpinSlider::CONTROL_STATE_HIDE);
+			// A click starts a grab too, but opening the text editor skips ungrabbed.
+			// End the drag before typed values enter the undo history.
+			axis->connect("value_focus_entered", callable_mp(this, &HewnSelectionPanel::axis_released));
 			axis->connect("grabbed", callable_mp(this, &HewnSelectionPanel::axis_grabbed));
 			axis->connect("ungrabbed", callable_mp(this, &HewnSelectionPanel::axis_released));
 			axis->connect("tree_exiting", callable_mp(this, &HewnSelectionPanel::axis_released));
