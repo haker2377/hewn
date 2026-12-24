@@ -130,6 +130,9 @@ int32_t HewnEditorPlugin::_forward_3d_gui_input(Camera3D *p_camera, const Ref<In
 	if (fk.is_valid() && !hotkeys_on && modal == MODAL_NONE && drag != DRAG_EXTRUDE && !remapping) {
 		return AFTER_GUI_INPUT_PASS; // (Editor Settings > Hewn > Interface > Hotkeys off: keys inside a running tool still work)
 	}
+	if (fk.is_valid() && command_key(fk, p_camera, false)) {
+		return AFTER_GUI_INPUT_STOP;
+	}
 	if (wpaint) {
 		const int32_t wr = _wp_input(p_camera, p_event);
 		if (wr >= 0) {

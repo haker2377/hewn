@@ -216,6 +216,12 @@ The modes are switched on the Hewn toolbar.
 
 ![](images/modes.png)
 
+### Command search and favorites
+
+- F3 - search in English or Russian. Recent commands appear first.
+- Right-click a result or click its star to add or remove a favorite.
+- Q - favorites for the current mode. Use the arrow keys and Enter to run a command.
+
 ### Edit Mode
 **Key:** Tab
 

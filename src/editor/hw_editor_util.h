@@ -272,6 +272,7 @@ inline bool ctrl_after(const Ref<InputEventKey> &k) {
 void i18n_init();
 void i18n_finish();
 String T(const String &p_text);
+String command_alias(const String &text);
 String T(const char *p_text);
 // one of our strings where the same English word says something else elsewhere: "context|text" in the table, else T()
 String TC(const char *p_context, const String &p_text);

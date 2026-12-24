@@ -1851,6 +1851,10 @@ void HewnUVCanvas::_gui_input(const Ref<InputEvent> &p_event) {
 	Ref<InputEventMouseButton> mb = p_event;
 	Ref<InputEventMouseMotion> mm = p_event;
 	Ref<InputEventKey> k = p_event;
+	if (k.is_valid() && plugin && !pressed && !panning && xf == XF_NONE && plugin->command_key(k, nullptr, true)) {
+		accept_event();
+		return;
+	}
 	if (mb.is_valid()) {
 		mouse = mb->get_position();
 		if (mb->get_button_index() == MOUSE_BUTTON_WHEEL_UP || mb->get_button_index() == MOUSE_BUTTON_WHEEL_DOWN) {

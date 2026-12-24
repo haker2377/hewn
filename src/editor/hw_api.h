@@ -9,6 +9,7 @@ class Camera3D;
 class Control;
 namespace hw_api {
 void start();
+Array commands(const String &mode);
 void stop();
 void attach(HewnEditorPlugin *p_plugin);
 void process();

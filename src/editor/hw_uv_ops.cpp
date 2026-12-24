@@ -201,7 +201,7 @@ void HewnUVCanvas::_hide(int p_how) {
 	queue_redraw();
 }
 
-void HewnUVCanvas::open_u_menu() {
+void HewnUVCanvas::prepare_u_menu() {
 	if (!u_menu) {
 		u_menu = memnew(PopupMenu);
 		u_menu->set_name("HewnUVUMenu");
@@ -228,6 +228,10 @@ void HewnUVCanvas::open_u_menu() {
 		add_child(u_menu);
 	}
 	u_menu->set_item_checked(u_menu->get_item_count()-1,live_unwrap);
+}
+
+void HewnUVCanvas::open_u_menu() {
+	prepare_u_menu();
 	u_menu->reset_size();
 	u_menu->set_position(Vector2i(get_screen_position() + mouse));
 	u_menu->popup();

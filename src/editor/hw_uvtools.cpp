@@ -395,8 +395,11 @@ void HewnEditorPlugin::_draw_uv_modal(Control *p_overlay, Camera3D *p_cam) {
 
 // U in edit mode: the texture tools under the mouse.
 void HewnEditorPlugin::_uv_menu(Camera3D *p_cam) {
-	_show_menu(p_cam, "UV",
-			{ { "Mark Seam", "mark_seam" }, { "Clear Seam", "clear_seam" }, { "Seams by Angle", "seams_by_angle" }, { "", "" },
+	_show_menu(p_cam, "UV", uv_items());
+}
+
+std::vector<std::pair<String, String>> HewnEditorPlugin::uv_items() {
+	return { { "Mark Seam", "mark_seam" }, { "Clear Seam", "clear_seam" }, { "Seams by Angle", "seams_by_angle" }, { "", "" },
 					{ "Unwrap (Angle Based)", "unwrap_angle" }, { "Unwrap (Conformal)", "unwrap_conformal" }, { "Unwrap (Minimum Stretch)", "unwrap_minstretch" },
 					{ "Automatic Unwrap", "auto_unwrap" }, { "Smart UV Project", "smart_project" }, { "Quadrify", "quadrify" }, { "Relax", "relax_uvs" }, { "", "" },
 					{ "Cube Projection", "project_box" }, { "Cylinder Projection", "project_cylinder" }, { "Sphere Projection", "project_sphere" },
@@ -405,5 +408,5 @@ void HewnEditorPlugin::_uv_menu(Camera3D *p_cam) {
 					{ "Rotate 90", "uv:rotate:90" }, { "Cycle (turn inside the bounds)", "uv:cycle" }, { "Mirror U", "uv:mirror_u" }, { "Mirror V", "uv:mirror_v" },
 					{ "", "" }, { "Fit to Face", "uv:fit:1:1" }, { "Fit U", "uv:fit:1:0" }, { "Fit V", "uv:fit:0:1" }, { "Center", "uv:justify:0:0" }, { "", "" },
 					{ "Extend from Active Face", "uv:extend" }, { "", "" }, { "Copy UV Rect", "uv:grab" },
-					{ "Paste UV Rect", "uv:transfer" } });
+					{ "Paste UV Rect", "uv:transfer" } };
 }

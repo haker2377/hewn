@@ -244,6 +244,30 @@ class HewnEditor : public Object {
 	}
 
 public:
+	Array commands(const String &mode) {
+		Array result;
+		const auto snapshot = entries;
+		for (const auto &[id, entry] : snapshot) {
+			if (entry.kind == TAB || !entry.callback.is_valid()) continue;
+			if (entry.kind == MENU) {
+				const String root = entry.path.get_slice("/", 0);
+				bool available = mode == "edit";
+				if (root == "Object") available = mode == "object";
+				if (root == "Curve" || root == "Set Handle Type") available = mode == "curve";
+				if (root == "UV") available = mode == "uv" || mode == "edit";
+				if (root == "Add" || root == "Context") available = mode == "edit" || mode == "object";
+				if (!available) continue;
+			} else if (mode == "uv") {
+				continue;
+			}
+			if (!matches(entry, "visible") || !matches(entry, "enabled") || !entries.count(id)) continue;
+			const String key = "api:" + String::num_int64(entry.kind) + ":" + entry.path + ":" + entry.title;
+			const String keys = entry.shortcut.is_valid() ? entry.shortcut->get_as_text() : String();
+			result.push_back(Array::make(key, entry.title, entry.path, keys, callable_mp(this, &HewnEditor::invoke).bind(id)));
+		}
+		return result;
+	}
+
 	bool dirty = true;
 	bool refresh_pending = false;
 
@@ -743,6 +767,7 @@ void stop() {
 }
 void attach(HewnEditorPlugin *p) { api->attach(p); }
 void process() { api->process(); }
+Array commands(const String &mode) { return api ? api->commands(mode) : Array(); }
 bool active() { return api && api->active(); }
 void deactivate() { if (api) api->deactivate_tool(); }
 bool input(Camera3D *camera, const Ref<InputEvent> &event) { return api && api->input(camera, event); }

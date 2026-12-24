@@ -73,6 +73,7 @@ SpinBox *spin(Container *p_parent, const String &p_label, double p_min, double p
 VBoxContainer *tab(TabContainer *p_tabs, const String &p_name) {
 	ScrollContainer *sc = memnew(ScrollContainer);
 	sc->set_name(p_name);
+	sc->set_meta("_hewn_tab", p_name);
 	sc->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
 	VBoxContainer *v = memnew(VBoxContainer);
 	v->set_h_size_flags(Control::SIZE_EXPAND_FILL);
@@ -490,6 +491,7 @@ void HewnDock::compact_buttons(Node *p_node, float p_pad_x, float p_pad_y) {
 	{                                                                                          \
 		Button *b_ = memnew(Button);                                                           \
 		b_->set_text(m_text);                                                                  \
+		b_->set_meta("_hewn_op", m_op);                                                        \
 		b_->set_tooltip_text(m_tip);                                                           \
 		b_->connect("pressed", callable_mp(plugin, &HewnEditorPlugin::run_op).bind(m_op)); \
 		m_parent->add_child(b_);                                                               \
@@ -767,6 +769,9 @@ void HewnDock::_build_toolbar() {
 	add_menu->set_toggle_mode(true); // (lit while its menu is open)
 	add_menu->connect("pressed", callable_mp(this, &HewnDock::_on_add_button));
 	block()->add_child(add_menu);
+	Button *commands = icon_button(block(), icon("Search"), "Search Commands (F3)", false);
+	commands->set_name("HewnSearchCommands");
+	commands->connect("pressed", callable_mp(plugin, &HewnEditorPlugin::command_button));
 
 	// Mesh menu (one menu: Select / Vertex / Edge / Face functions) and Object menu header
 	auto text_menu = [&](const String &p_text, const String &p_tip) {
@@ -2124,6 +2129,7 @@ void HewnDock::_build_object_tab() {
 		b->set_text(p_text);
 		b->set_tooltip_text(p_tip);
 		b->connect("pressed", p_call);
+		b->set_meta("_hewn_op", "button:" + p_text);
 		p_parent->add_child(b);
 	};
 	header(v, "Arrange");
@@ -2177,6 +2183,7 @@ void HewnDock::_build_scene_tab() {
 		b->set_text(p_text);
 		b->set_tooltip_text(p_tip);
 		b->connect("pressed", p_call);
+		b->set_meta("_hewn_op", "button:" + p_text);
 		p_parent->add_child(b);
 	};
 	header(v, "Game");

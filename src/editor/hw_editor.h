@@ -151,6 +151,7 @@ public:
 
 // ------------------------------------------------------------------ hotspot atlas canvas (the Hotspot tab)
 
+class HewnCommands;
 class HewnDock;
 
 // The atlas' image with its cells (the Hotspot Atlas panel). A click in a cell cuts it across the whole image (Ctrl:
@@ -221,6 +222,8 @@ struct HwSizeHandle;
 
 class HewnUVCanvas : public Control {
 	GDCLASS(HewnUVCanvas, Control)
+	friend class HewnCommands;
+	void prepare_u_menu();
 
 public:
 	enum UVMode {
@@ -489,6 +492,7 @@ public:
 class HewnDock : public EditorDock {
 	friend class HewnEditor;
 	GDCLASS(HewnDock, EditorDock)
+	friend class HewnCommands;
 	friend class HewnHotspotCanvas;
 	friend class HewnUVCanvas;
 	friend class HewnEditorPlugin;
@@ -1183,6 +1187,7 @@ class HewnEditorPlugin : public EditorPlugin {
 	void _update_mcp();
 	Ref<HewnExportPlugin> export_plugin; // (the game gets plain nodes)
 	friend class HewnQuadView;
+	friend class HewnCommands;
 	friend class HewnGizmoPlugin;
 	friend class HewnUVCanvas;
 	friend class HewnDock;
@@ -1663,6 +1668,11 @@ public:
 private:
 	// Editor Settings > Shortcuts > Hewn
 	void _register_shortcuts();
+	bool command_key(const Ref<InputEventKey> &key, Camera3D *camera, bool uv);
+	void show_commands(Camera3D *camera, bool uv, bool favorites);
+	void command_button();
+	std::vector<std::pair<String, String>> add_items();
+	std::vector<std::pair<String, String>> uv_items();
 	int32_t _remap_key(Camera3D *p_cam, const Ref<InputEventKey> &p_key);
 	bool remapping = false;
 	void _start_value_modal(Camera3D *p_cam, const String &p_op);

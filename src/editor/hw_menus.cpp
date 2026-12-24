@@ -462,6 +462,10 @@ void HewnEditorPlugin::_delete_menu(Camera3D *p_cam) {
 
 // Shift+A: the Add menu under the mouse - the shapes in Mesh, then other nodes by category.
 void HewnEditorPlugin::_add_menu(Camera3D *p_cam) {
+	_show_menu(p_cam, "Add", add_items());
+}
+
+std::vector<std::pair<String, String>> HewnEditorPlugin::add_items() {
 	std::vector<std::pair<String, String>> shapes;
 	for (int t = 1; t < hewn::shapes::TYPE_MAX; t++) {
 		if (t == hewn::shapes::CURVED_STAIRS || t == hewn::shapes::POLY_SHAPE || t == hewn::shapes::POLYGON) {
@@ -514,7 +518,7 @@ void HewnEditorPlugin::_add_menu(Camera3D *p_cam) {
 	}
 	items.push_back({ "", "" });
 	items.push_back({ "Create at 3D Cursor", "check:at_cursor" });
-	_show_menu(p_cam, "Add", items);
+	return items;
 }
 
 // The Add menu under a button (the "+" in the toolbar).

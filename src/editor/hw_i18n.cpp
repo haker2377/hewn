@@ -28,6 +28,7 @@ namespace hw_editor {
 
 namespace {
 bool russian = false;
+std::unordered_map<std::string, std::string> command_aliases;
 std::unordered_map<std::string, String> table;
 Ref<Translation> property_translation;
 } // namespace
@@ -75,7 +76,19 @@ void i18n_init() {
 	TranslationServer::get_singleton()->get_or_add_domain("godot.properties")->add_translation(property_translation);
 }
 
+String command_alias(const String &text) {
+	if (command_aliases.empty()) {
+		for (const auto &pair : HW_I18N_RU) {
+			command_aliases.emplace(pair[0], pair[1]);
+			command_aliases.emplace(pair[1], pair[0]);
+		}
+	}
+	auto it = command_aliases.find(text.utf8().get_data());
+	return it == command_aliases.end() ? String() : String::utf8(it->second.c_str());
+}
+
 void i18n_finish() {
+	command_aliases.clear();
 	if (property_translation.is_valid()) {
 		TranslationServer::get_singleton()->get_or_add_domain("godot.properties")->remove_translation(property_translation);
 		property_translation.unref();

@@ -14,7 +14,10 @@
 
 using namespace godot;
 
+void register_hewn_commands();
+
 void hw_editor_register() {
+	register_hewn_commands();
 	hw_api::start();
 	GDREGISTER_INTERNAL_CLASS(HewnGizmoPlugin);
 	GDREGISTER_INTERNAL_CLASS(HewnEntityGizmoPlugin);

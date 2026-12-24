@@ -23,6 +23,8 @@ struct Action {
 };
 
 const Action ACTIONS[] = {
+	{ "command_search", "Search Commands", KEY_F3, false, false, false },
+	{ "command_favorites", "Favorite Commands", KEY_Q, false, false, false },
 	{ "edit_mode", "Edit Mode", KEY_TAB, false, false, false },
 	{ "vertex_mode", "Vertex Select", KEY_1, false, false, false },
 	{ "edge_mode", "Edge Select", KEY_2, false, false, false },
@@ -137,6 +139,25 @@ void HewnEditorPlugin::_register_shortcuts() {
 		sc->set_name(String("Hewn: ") + T(a.name));
 		sc->set_meta("original", events);
 	}
+}
+
+// These two shortcuts also work on the UV canvas and between paint strokes.
+bool HewnEditorPlugin::command_key(const Ref<InputEventKey> &key, Camera3D *camera, bool uv) {
+	if (!hotkeys_on || !dock || !key->is_pressed() || key->is_echo()) return false;
+	if (!uv && ((modal != MODAL_NONE && modal != MODAL_PAINT && modal != MODAL_SCULPT) ||
+			drag != DRAG_NONE || hc_xf || pose_modal || rig_modal || painting || paint_resizing || sculpting ||
+			tp_painting || tp_resizing || wp_painting || wp_resizing || rig_rolling || rig_press || pose_press ||
+			(!get_edited() && !curve_id.is_valid() && !rig && !pose && !wpaint && !tpaint && _selected_meshes().empty()))) return false;
+	Ref<EditorSettings> settings = EditorInterface::get_singleton()->get_editor_settings();
+	for (const Action &action : ACTIONS) {
+		if (action.key != KEY_Q && action.key != KEY_F3) continue;
+		Ref<Shortcut> shortcut = settings->get_shortcut(path_of(action));
+		if (changed(shortcut) ? shortcut->matches_event(key) : is_default(action, key)) {
+			show_commands(camera, uv, action.key == KEY_Q);
+			return true;
+		}
+	}
+	return false;
 }
 
 // A key event in the 3D view: -1 when it goes on as it is, else the result of handling it as the key

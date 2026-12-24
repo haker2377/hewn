@@ -138,6 +138,7 @@ func _probe() -> void:
 func _compatibility(scene: Node) -> void:
 	await _test_editor_api(scene)
 	await _test_extension_tools(scene)
+	await _test_commands(scene)
 	await _test_uv_atlas(scene)
 	var magnet := godot_snap()
 	check(magnet != null, "3D snap shortcut found")
@@ -324,6 +325,125 @@ func _test_extension_tools(scene: Node) -> void:
 	await frames(3)
 	check(not HewnEditor.activate_tool("TestInteractive"), "API: tool cleanup")
 	panel.free()
+
+
+func _test_commands(scene: Node) -> void:
+	var base := EditorInterface.get_base_control()
+	var mesh := HewnMesh3D.new()
+	scene.add_child(mesh)
+	mesh.owner = scene
+	mesh.shape = 1
+	await select_node(mesh)
+	await frames(2)
+	var settings := EditorInterface.get_editor_settings()
+	var saved := {}
+	for name in ["commands_edit_favorites", "commands_edit_recent", "commands_object_favorites", "commands_object_recent", "commands_uv_favorites"]:
+		saved[name] = settings.get_project_metadata("hewn", name, false)
+		settings.set_project_metadata("hewn", name, PackedStringArray())
+	var hits := [0]
+	var callback := func(): hits[0] += 1
+	HewnEditor.add_menu_item("Object/Test", "Probe Action", callback)
+	var search := func(text: String):
+		var window := base.find_child("HewnCommands", true, false) as PopupPanel
+		if not window:
+			return null
+		var field := window.find_child("CommandQuery", true, false) as LineEdit
+		field.text = text
+		field.text_changed.emit(text)
+		await frames(2)
+		return window.find_child("CommandResults", true, false) as Tree
+	var close := func():
+		var window := base.find_child("HewnCommands", true, false) as PopupPanel
+		if window:
+			window.hide()
+		await frames(3)
+	await key(KEY_F3)
+	var tree: Tree = await search.call("Probe Action")
+	check(tree != null and tree.get_root().get_child_count() == 1, "commands: F3 and scripted action")
+	if tree and tree.get_root().get_first_child():
+		var field := tree.get_window().find_child("CommandQuery", true, false) as LineEdit
+		field.text_submitted.emit(field.text)
+		await frames(3)
+		check(hits[0] == 1, "commands: execute script once")
+	await close.call()
+	HewnEditor.remove_menu_item("Object/Test", "Probe Action")
+	await key(KEY_TAB)
+	await key(KEY_3)
+	mesh.select_all()
+	await key(KEY_F3)
+	tree = await search.call("выдавить грани")
+	check(tree != null and tree.get_root().get_child_count() > 0 and tree.get_root().get_first_child().get_text(3).contains("E"), "commands: Russian alias and shortcut")
+	tree = await search.call("Extrude")
+	if tree and tree.get_root().get_child_count() > 1:
+		var down := InputEventKey.new()
+		down.keycode = KEY_DOWN
+		down.physical_keycode = KEY_DOWN
+		down.pressed = true
+		tree.get_window().push_input(down, true)
+		await frames(2)
+		check(tree.get_selected() == tree.get_root().get_child(1), "commands: arrow navigation")
+	tree = await search.call("Invert")
+	if tree and tree.get_root().get_first_child():
+		var row := tree.get_root().get_first_child()
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_RIGHT
+		event.pressed = true
+		event.position = tree.get_item_area_rect(row, 1).get_center()
+		tree.gui_input.emit(event)
+		await frames(2)
+		check(settings.get_project_metadata("hewn", "commands_edit_favorites", []).size() == 1, "commands: right click adds favorite")
+	await close.call()
+	await key(KEY_Q)
+	tree = await search.call("")
+	check(tree != null and tree.get_root().get_child_count() == 1, "commands: Q opens edit favorites")
+	if tree and tree.get_root().get_first_child():
+		var field := tree.get_window().find_child("CommandQuery", true, false) as LineEdit
+		field.text_submitted.emit("")
+		await frames(3)
+		check(mesh.get_selected_faces().is_empty(), "commands: run favorite")
+	await close.call()
+	await key(KEY_F3)
+	tree = await search.call("")
+	check(tree != null and tree.get_root().get_first_child().get_text(1) == "Invert", "commands: recent action first")
+	await close.call()
+	await key(KEY_Q)
+	tree = await search.call("")
+	if tree and tree.get_root().get_first_child():
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = true
+		event.position = tree.get_item_area_rect(tree.get_root().get_first_child(), 0).get_center()
+		tree.gui_input.emit(event)
+		await frames(2)
+		check(tree.get_root().get_child_count() == 0, "commands: click star removes favorite")
+	await close.call()
+	var cutter := base.find_child("Tool5", true, false) as Button
+	cutter.pressed.emit()
+	await frames(2)
+	check(HewnEditor.get_tool() == 5, "commands: box cutter active")
+	await key(KEY_Q)
+	check(HewnEditor.get_tool() != 5 and not base.find_child("HewnCommands", true, false), "commands: Q stays with box cutter")
+	await close.call()
+	var canvas: Control = base.find_child("HewnUV", true, false).find_children("*", "HewnUVCanvas", true, false)[0]
+	for code in [KEY_F3, KEY_Q]:
+		var event := InputEventKey.new()
+		event.physical_keycode = code
+		event.pressed = true
+		canvas.call("feed_input", event)
+		await frames(2)
+		tree = await search.call("Automatic Unwrap" if code == KEY_F3 else "")
+		check(tree != null and tree.get_root().get_child_count() == (2 if code == KEY_F3 else 0), "commands: UV search and favorites %d" % code)
+		await close.call()
+	await key(KEY_TAB)
+	await key(KEY_Q)
+	tree = await search.call("")
+	check(tree != null and tree.get_root().get_child_count() == 0, "commands: separate object favorites")
+	await close.call()
+	for name in saved:
+		settings.set_project_metadata("hewn", name, null if typeof(saved[name]) == TYPE_BOOL else saved[name])
+	EditorInterface.get_selection().clear()
+	mesh.queue_free()
+	await frames(3)
 
 
 func _test_uv_atlas(scene: Node) -> void:
