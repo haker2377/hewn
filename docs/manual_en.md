@@ -227,6 +227,9 @@ The modes are switched on the Hewn toolbar.
 
 Turns editing of the vertices, edges and faces of the selected meshes on and off.
 
+- Selection at the top of the Godot inspector edits the selected elements together. A dash indicates mixed values.
+- More Details opens the Inspector tab in Hewn.
+
 ### Vertices, Edges, Faces
 ![](icons/vertex.svg) ![](icons/edge.svg) ![](icons/face.svg)\
 **Keys:** 1 / 2 / 3

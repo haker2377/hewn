@@ -19,6 +19,7 @@ RU = {
     "Tools": "Инструменты",
     "Options": "Параметры",
     "Selection": "Выделение",
+    "More Details": "Подробнее",
     "Transform": "Трансформация",
     "Scene": "Сцена",
     "Shapes": "Фигуры",

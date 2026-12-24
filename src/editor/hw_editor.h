@@ -64,6 +64,7 @@ HwMeshStyle &hw_mesh_style();
 #include <godot_cpp/classes/editor_export_platform.hpp>
 #include <godot_cpp/classes/editor_export_plugin.hpp>
 #include <godot_cpp/classes/editor_plugin.hpp>
+#include <godot_cpp/classes/editor_inspector_plugin.hpp>
 #include <godot_cpp/classes/editor_resource_picker.hpp>
 #include <godot_cpp/classes/h_flow_container.hpp>
 #include <godot_cpp/classes/h_box_container.hpp>
@@ -390,6 +391,7 @@ class HewnDragField : public LineEdit {
 	double max_value = 1e9;
 	double step = 0.001;
 	bool is_int = false;
+	bool mixed = false;
 	bool pressed = false;
 	bool dragging = false;
 	double drag_start = 0.0;
@@ -426,6 +428,11 @@ public:
 	double get_value() const { return value; }
 	void set_value(double p_value) { _assign(p_value, true); } // (like a SpinBox)
 	void set_value_no_signal(double p_value) { _assign(p_value, false); }
+	void set_mixed(bool p_mixed) {
+		mixed = p_mixed;
+		set_placeholder(mixed ? String::chr(0x2014) : String());
+		_show();
+	}
 	void _gui_input(const Ref<InputEvent> &p_event) override;
 	// while dragging: every move / the release, wherever the GUI sends them (an operation run again by the change
 	// can take the mouse focus away from the field)
@@ -496,6 +503,7 @@ class HewnDock : public EditorDock {
 	friend class HewnHotspotCanvas;
 	friend class HewnUVCanvas;
 	friend class HewnEditorPlugin;
+	friend class HewnSelectionPanel;
 	friend class HewnMCPServer;
 	static void relax_widths(Node *p_node);
 
@@ -1188,6 +1196,7 @@ class HewnEditorPlugin : public EditorPlugin {
 	Ref<HewnExportPlugin> export_plugin; // (the game gets plain nodes)
 	friend class HewnQuadView;
 	friend class HewnCommands;
+	friend class HewnSelectionPanel;
 	friend class HewnGizmoPlugin;
 	friend class HewnUVCanvas;
 	friend class HewnDock;
@@ -3013,7 +3022,10 @@ public:
 	bool show_header = true;
 	bool show_tools = true;
 	int tool_column_motion = 0; // 0 smooth, 1 instant, 2 always at edge, 3 always offset
-	// Element Inspector (hw_element_inspector.cpp): all that is known of the selection, bottom right, dragged
+	// Selection properties in the editor inspector and the detailed Hewn tab.
+	Ref<EditorInspectorPlugin> selection_inspector;
+	bool show_selection_inspector = true;
+	void install_selection_inspector();
 	uint64_t ei_hash = 0;
 	Dictionary ei_open; // section -> unfolded
 	uint64_t _ei_state_hash() const;

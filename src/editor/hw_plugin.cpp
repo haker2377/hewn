@@ -156,7 +156,12 @@ void HewnEditorPlugin::_notification(int p_what) {
 		set_input_event_forwarding_always_enabled();
 		set_force_draw_over_forwarding_enabled();
 		hw_api::attach(this);
+		install_selection_inspector();
 	} else if (p_what == NOTIFICATION_EXIT_TREE) {
+		if (selection_inspector.is_valid()) {
+			remove_inspector_plugin(selection_inspector);
+			selection_inspector.unref();
+		}
 		hw_api::attach(nullptr);
 		if (mcp) {
 			mcp->stop();
@@ -1298,6 +1303,7 @@ const char *SET_HEADER = "hewn/interface/show_header";
 const char *SET_TOOLS = "hewn/interface/show_tool_column";
 const char *SET_TOOL_MOTION = "hewn/interface/tool_column_motion";
 const char *SET_TOGGLE = "hewn/interface/toggle_on_color";
+const char *SET_SELECTION_INSPECTOR = "hewn/interface/selection_inspector";
 const char *SET_KEYS = "hewn/interface/hotkeys";
 const char *SET_WRAP = "hewn/interface/wrap_cursor_at_viewport_edges";
 const char *SET_REDO = "hewn/interface/last_operation_panel";
@@ -1369,6 +1375,7 @@ void HewnEditorPlugin::register_editor_settings() {
 	}
 	add_editor_setting(es.ptr(), SET_TOOL_MOTION, 0, Variant::INT, PROPERTY_HINT_ENUM, T("Smooth,Instant,Always at Edge,Always Offset"));
 	add_editor_setting(es.ptr(), SET_TOGGLE, Color::html("5486d1"), Variant::COLOR, PROPERTY_HINT_COLOR_NO_ALPHA, "");
+	add_editor_setting(es.ptr(), SET_SELECTION_INSPECTOR, true, Variant::BOOL, PROPERTY_HINT_NONE, "");
 	add_editor_setting(es.ptr(), SET_KEYS, true, Variant::BOOL, PROPERTY_HINT_NONE, "");
 	add_editor_setting(es.ptr(), SET_WRAP, true, Variant::BOOL, PROPERTY_HINT_NONE, "");
 	add_editor_setting(es.ptr(), SET_REDO, true, Variant::BOOL, PROPERTY_HINT_NONE, "");
@@ -1488,6 +1495,7 @@ void HewnEditorPlugin::_on_editor_settings() {
 			dock->tool_column->set_visible(show_tools);
 		}
 	}
+	show_selection_inspector = !es->has_setting(SET_SELECTION_INSPECTOR) || (bool)es->get_setting(SET_SELECTION_INSPECTOR);
 	hotkeys_on = es->has_setting(SET_KEYS) ? (bool)es->get_setting(SET_KEYS) : true;
 	wrap_cursor_on = es->has_setting(SET_WRAP) ? (bool)es->get_setting(SET_WRAP) : true;
 	redo_panel_on = es->has_setting(SET_REDO) ? (bool)es->get_setting(SET_REDO) : true;

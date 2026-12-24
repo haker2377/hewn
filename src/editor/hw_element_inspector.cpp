@@ -620,7 +620,8 @@ void HewnEditorPlugin::_ei_open_material(const Ref<Resource> &p_res, bool p_insp
 void HewnEditorPlugin::_ei_set_material(const Ref<Resource> &p_res) {
 	HewnMesh3D *n = get_edited();
 	Ref<Material> mat = p_res;
-	if (!n || mat.is_null() || n->selection.faces.empty()) {
+	// Clearing the picker assigns the default material, even if slot zero is occupied.
+	if (!n || (p_res.is_valid() && mat.is_null()) || n->selection.faces.empty()) {
 		return;
 	}
 	PackedInt32Array fs;

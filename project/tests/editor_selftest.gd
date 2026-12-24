@@ -138,6 +138,7 @@ func _probe() -> void:
 func _compatibility(scene: Node) -> void:
 	await _test_editor_api(scene)
 	await _test_extension_tools(scene)
+	await _test_selection_panel(scene)
 	await _test_commands(scene)
 	await _test_uv_atlas(scene)
 	var magnet := godot_snap()
@@ -325,6 +326,129 @@ func _test_extension_tools(scene: Node) -> void:
 	await frames(3)
 	check(not HewnEditor.activate_tool("TestInteractive"), "API: tool cleanup")
 	panel.free()
+
+
+func _test_selection_panel(scene: Node) -> void:
+	var settings := EditorInterface.get_editor_settings()
+	var expanded = settings.get_project_metadata("hewn", "selection_expanded", "unset")
+	settings.set_project_metadata("hewn", "selection_expanded", true)
+	var mesh := HewnMesh3D.new()
+	scene.add_child(mesh)
+	mesh.owner = scene
+	mesh.shape = 1
+	mesh.set_materials([StandardMaterial3D.new(), StandardMaterial3D.new()])
+	mesh.set_face_material(1, 1)
+	mesh.set_face_smoothing(0, 3)
+	mesh.set_face_smoothing(1, 0)
+	mesh.set_faces_double_sided(PackedInt32Array([1]), true)
+	await select_node(mesh)
+	await key(KEY_TAB)
+	await key(KEY_3)
+	mesh.select_faces([0, 1])
+	await frames(9)
+	var inspector := EditorInterface.get_inspector()
+	var panel := inspector.find_child("HewnSelection", true, false) as Control
+	check(panel != null and panel.is_visible_in_tree(), "selection panel: in the editor inspector")
+	if panel and panel.is_visible_in_tree():
+		var header := panel.find_child("SelectionHeader", true, false) as Button
+		var double_sided := panel.find_child("Selection_fdouble", true, false) as CheckBox
+		var group := panel.find_child("Selection_fsmooth", true, false) as LineEdit
+		var material := panel.find_child("Selection_fmat", true, false) as OptionButton
+		check(double_sided != null and not double_sided.text.is_empty() and group.text.is_empty() and material.selected == -1, "selection panel: mixed face properties")
+		double_sided.button_pressed = true
+		await frames(5)
+		check(mesh.is_face_double_sided(0) and mesh.is_face_double_sided(1), "selection panel: both faces")
+		await undo(mesh)
+		check(not mesh.is_face_double_sided(0) and mesh.is_face_double_sided(1), "selection panel: undo")
+		await frames(6)
+		panel = inspector.find_child("HewnSelection", true, false)
+		group = panel.find_child("Selection_fsmooth", true, false)
+		group.text = "3"
+		group.text_submitted.emit(group.text)
+		await frames(6)
+		check(mesh.get_face_smoothing(0) == 3 and mesh.get_face_smoothing(1) == 3, "selection panel: set mixed group to first value")
+		var smoothing := panel.find_child("Selection_smooth", true, false) as CheckBox
+		smoothing.button_pressed = false
+		await frames(6)
+		check(mesh.get_face_smoothing(0) == 0 and mesh.get_face_smoothing(1) == 0, "selection panel: flat shading")
+		panel = inspector.find_child("HewnSelection", true, false)
+		material = panel.find_child("Selection_fmat", true, false)
+		material.item_selected.emit(1)
+		await frames(6)
+		check(mesh.get_face_material(0) == 1 and mesh.get_face_material(1) == 1, "selection panel: material slot")
+		var resource := inspector.find_child("SelectionMaterial", true, false) as EditorResourcePicker
+		var other_mat := StandardMaterial3D.new()
+		resource.resource_changed.emit(other_mat)
+		await frames(9)
+		check(mesh.get_materials()[mesh.get_face_material(0)] == other_mat and mesh.get_face_material(0) == mesh.get_face_material(1), "selection panel: new material")
+		resource = inspector.find_child("SelectionMaterial", true, false)
+		resource.resource_changed.emit(null)
+		await frames(9)
+		check(mesh.get_materials()[mesh.get_face_material(0)] == null and mesh.get_materials()[mesh.get_face_material(2)] != null, "selection panel: clear only selected materials")
+		var first := mesh.get_face(0)
+		await key(KEY_2)
+		mesh.set_edge_attributes(first[0], first[1], true, false, 0.5, 0)
+		mesh.select_edges([first[0],first[1],first[1],first[2]])
+		await frames(8)
+		panel = inspector.find_child("HewnSelection", true, false)
+		var seam := panel.find_child("Selection_eseam", true, false) as CheckBox
+		var crease := panel.find_child("Selection_ecrease", true, false) as LineEdit
+		check(seam.is_visible_in_tree() and not seam.text.is_empty() and crease.text.is_empty(), "selection panel: mixed edges")
+		seam.button_pressed = true
+		crease.text = "0.75"
+		crease.text_submitted.emit(crease.text)
+		await frames(5)
+		var attrs := mesh.get_edge_attributes(first[1], first[2])
+		check(attrs.seam and is_equal_approx(attrs.crease, 0.75), "selection panel: edge attributes")
+		await key(KEY_1)
+		mesh.select_vertices([first[0],first[1]])
+		await frames(9)
+		panel = inspector.find_child("HewnSelection", true, false)
+		var picker := panel.find_child("Selection_vcolor", true, false) as ColorPickerButton
+		picker.color_changed.emit(Color.RED)
+		await frames(5)
+		check(mesh.mesh_data.face_colors[0] == Color.RED and mesh.mesh_data.face_colors[1] == Color.RED and mesh.mesh_data.face_colors[2] != Color.RED, "selection panel: vertex colors")
+		var x := panel.find_child("Selection_vx", true, false) as LineEdit
+		var before := mesh.get_vertex(first[0])
+		var other := mesh.get_vertex(first[1])
+		x.text = str((before.x + other.x) / 2.0 + 1.0)
+		x.text_submitted.emit(x.text)
+		await frames(8)
+		check(mesh.get_vertex(first[0]).is_equal_approx(before + Vector3.RIGHT) and mesh.get_vertex(first[1]).is_equal_approx(other + Vector3.RIGHT), "selection panel: move center")
+		panel = inspector.find_child("HewnSelection", true, false)
+		header = panel.find_child("SelectionHeader", true, false)
+		header.button_pressed = false
+		await frames(4)
+		check(not panel.find_child("SelectionVertices", true, false).is_visible_in_tree(), "selection panel: fold")
+		header.button_pressed = true
+		await frames(5)
+		var details := EditorInterface.get_base_control().find_child("ElementInspector", true, false) as Control
+		var tabs := details.get_parent().get_parent() as TabContainer
+		var old_tab := tabs.current_tab
+		var more := panel.find_child("SelectionDetails", true, false) as Button
+		more.pressed.emit()
+		await frames(3)
+		check(tabs.current_tab == details.get_parent().get_index() and details.find_child("Field_vx", true, false) != null, "selection panel: details tab")
+		tabs.current_tab = old_tab
+		mesh.select_vertices([])
+		await frames(8)
+		check(not panel.visible, "selection panel: hide on deselect")
+		var host: Node = inspector
+		while host and not host is EditorDock:
+			host = host.get_parent()
+		if host:
+			host.make_visible()
+		mesh.select_vertices([first[0]])
+		await frames(8)
+		check(panel.is_visible_in_tree() and panel.find_child("SelectionVertices", true, false).is_visible_in_tree(), "selection panel: return to inspector")
+	await key(KEY_TAB)
+	await frames(6)
+	panel = inspector.find_child("HewnSelection", true, false)
+	check(panel == null or not panel.visible, "selection panel: hidden in object mode")
+	settings.set_project_metadata("hewn", "selection_expanded", null if typeof(expanded) == TYPE_STRING else expanded)
+	EditorInterface.get_selection().clear()
+	mesh.queue_free()
+	await frames(3)
 
 
 func _test_commands(scene: Node) -> void:

@@ -56,6 +56,10 @@ void HewnDragField::setup(double p_min, double p_max, double p_step, bool p_int,
 }
 
 void HewnDragField::_show() {
+	if (mixed) {
+		set_text("");
+		return;
+	}
 	set_text(is_int ? String::num_int64((int64_t)std::llround(value)) : String::num(value, 4));
 }
 
@@ -64,7 +68,8 @@ void HewnDragField::_assign(double p_value, bool p_emit) {
 	if (is_int) {
 		v = (double)std::llround(v);
 	}
-	const bool changed = v != value;
+	const bool changed = mixed || v != value;
+	mixed = false;
 	value = v;
 	_show();
 	if (changed && p_emit) {
