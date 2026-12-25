@@ -4,6 +4,7 @@
 // change the size and the strength. A stroke is one undo step (the 64x64 tiles it changed); the files are written
 // when the scene is saved and when the mode is left.
 #include "hw_editor.h"
+#include "hw_normal_brush.h"
 #include "hw_generated_files.h"
 #include "hw_checked_write.h"
 #include "hw_paint_undo.h"
@@ -674,7 +675,7 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 			if (m.is_valid() && !hewn_default) {
 				tex = m->get(prop);
 			}
-			const bool replace = p_new || tex.is_null() || !paint_in_place(tex->get_path(), dock->tp_mask);
+			const bool replace = p_new || tex.is_null() || !paint_in_place(tex->get_path(), _tp_write_mask());
 			String feature;
 			for (const PaintSlot &slot : slots) {
 				if (prop == slot.prop) {
@@ -723,7 +724,7 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 					img->convert(Image::FORMAT_RGBA8);
 				} else {
 					img = Image::create_empty(width, height, false, Image::FORMAT_RGBA8);
-					img->fill(initial_color(base, prop));
+					img->fill(tp_tool == 6 ? hw_normal::encode(Vector3(0, 0, 1)) : initial_color(base, prop));
 				}
 				String suffix = shader_slot ? prop.get_slice("/", 1).validate_filename() : prop.trim_suffix("_texture");
 				if (prop == "detail_albedo") {
@@ -1097,10 +1098,47 @@ HewnEditorPlugin::TPTile &HewnEditorPlugin::_tp_tile(int p_tex, int p_tile) {
 	for (int y = 0; y < h; y++) {
 		memcpy(&tl.before[(size_t)y * w * 4], &t.px[((size_t)(y0 + y) * t.w + x0) * 4], (size_t)w * 4);
 	}
-	if (tp_tool <= 1) {
+	if (tp_tool <= 1 || tp_tool == 6) {
 		tl.w.assign((size_t)w * h, 0.0f);
 	}
 	return tl;
+}
+
+bool HewnEditorPlugin::_tp_pixel_tool() const {
+	if (tp_tool != 6) {
+		return tp_tool == 5;
+	}
+	const int mode = dock->tp_normal_mode->get_selected();
+	return mode != HewnDock::TN_HEIGHT && mode != HewnDock::TN_STAMP && dock->tp_normal_pixel->is_pressed();
+}
+
+bool HewnEditorPlugin::_tp_brush_tool() const {
+	return tp_tool <= 2 || (tp_tool == 6 && !_tp_pixel_tool());
+}
+
+int HewnEditorPlugin::_tp_write_mask() const {
+	return tp_tool == 6 || (tp_tool == 2 && dock->tp_normalize->is_pressed()) ? 7 : dock->tp_mask;
+}
+
+static Vector3 normal_direction(HewnDock *d, const hw_normal::Frame &frame, Vector2 motion, Vector2 tilt) {
+	const int mode = d->tp_normal_mode->get_selected();
+	if (mode == HewnDock::TN_DIRECTION) {
+		return hw_normal::decode(d->tp_color->get_pick_color());
+	}
+	const bool pen = mode == HewnDock::TN_TILT;
+	const float a = Math::deg_to_rad(d->tp_normal_max->get_value()) * (pen ? MIN(tilt.length(), 1.f) : 1.f);
+	return frame.project(pen ? tilt : motion, Math::sin(a), Math::cos(a));
+}
+
+Vector3 HewnEditorPlugin::_tp_pixel_direction(Camera3D *cam, int si, int tri, Vector2 motion) const {
+	if (tp_tool != 6) {
+		return Vector3();
+	}
+	const auto &s = tp_surf[si];
+	const int i = s.idx[tri * 3], j = s.idx[tri * 3 + 1], k = s.idx[tri * 3 + 2];
+	Vector2 p[] = { cam->unproject_position(s.pos[i]), cam->unproject_position(s.pos[j]), cam->unproject_position(s.pos[k]) };
+	const hw_normal::Frame frame(p, s.uv[j] - s.uv[i], s.uv[k] - s.uv[i], s.pos[j] - s.pos[i], s.pos[k] - s.pos[i]);
+	return normal_direction(dock, frame, motion, tp_tilt);
 }
 
 // One dab of the brush at a point of the screen.
@@ -1166,7 +1204,14 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 	}
 	_tp_load_stamp();
 	const bool stamped = tp_stamp_w > 0;
-	const bool stamp_colors = stamped && d->tp_stamp_colors && d->tp_stamp_colors->is_pressed();
+	const int normal = tp_tool == 6 ? d->tp_normal_mode->get_selected() : -1;
+	if ((normal == HewnDock::TN_MOTION && p_dir.is_zero_approx()) || (normal == HewnDock::TN_STAMP && !stamped)) {
+		return;
+	}
+	const bool stamp_colors = stamped && (normal == HewnDock::TN_STAMP || (normal < 0 && d->tp_stamp_colors->is_pressed()));
+	const bool normalize_blur = tp_tool == 2 && d->tp_normalize->is_pressed();
+	const int channels = _tp_write_mask();
+	std::map<std::pair<int, int>, Rect2i> changed;
 	const bool stencil = tp_stencil_w > 0 && d->tp_stencil_btn && d->tp_stencil_btn->is_pressed();
 	const int ftype = d->tp_falloff ? d->tp_falloff->get_selected() : 0;
 	const Ref<Curve> fcurve = d->tp_falloff_curve ? Ref<Curve>(d->tp_falloff_curve->get_edited_resource()) : Ref<Curve>();
@@ -1185,7 +1230,7 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 			continue;
 		}
 		HwPaintTexture &tx = tp_tex[ps.target];
-		if (tx.px.empty() || !paint_in_place(tx.path, dock->tp_mask)) {
+		if (tx.px.empty() || !paint_in_place(tx.path, channels)) {
 			continue;
 		}
 		const int W = tx.w, H = tx.h;
@@ -1211,6 +1256,12 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 				}
 			}
 			const Vector2 t0 = ps.uv[i0], t1 = ps.uv[i1], t2 = ps.uv[i2];
+			hw_normal::Frame frame;
+			Vector3 direction;
+			if (normal > HewnDock::TN_HEIGHT) {
+				frame = hw_normal::Frame(p, t1 - t0, t2 - t0, ps.pos[i1] - ps.pos[i0], ps.pos[i2] - ps.pos[i0]);
+				direction = normal_direction(d, frame, p_dir, tp_tilt);
+			}
 			const float det = (t1 - t0).cross(t2 - t0);
 			if (std::fabs(det) < 1e-9f) {
 				continue;
@@ -1307,6 +1358,9 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 						const Vector2 su = ls / (radius * 2.0f) + Vector2(0.5f, 0.5f);
 						const Color sc = sample(tp_stamp_px, tp_stamp_w, tp_stamp_h, su.x, su.y);
 						if (stamp_colors) {
+							if (normal == HewnDock::TN_STAMP && Math::abs(sc.r - 0.5f) < 0.002f && Math::abs(sc.g - 0.5f) < 0.002f) {
+								continue;
+							}
 							mask = sc.a;
 							col = Color(sc.r, sc.g, sc.b, 1.0f);
 						} else {
@@ -1327,7 +1381,9 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 							continue;
 						}
 						mask *= sc.a;
-						col = Color(sc.r, sc.g, sc.b, 1.0f);
+						if (normal < 0) {
+							col = Color(sc.r, sc.g, sc.b, 1.0f);
+						}
 					}
 					if (occlude) {
 						const int px = (int)sp2.x, py = (int)sp2.y;
@@ -1360,9 +1416,12 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 						}
 						const float a = wgt * 0.5f;
 						for (int k = 0; k < 4; k++) {
-							if (dock->tp_mask & (1 << k)) {
+							if (channels & (1 << k)) {
 								dst[k] = (uint8_t)CLAMP((int)std::lround(dst[k] + (sum[k] / 9.0f - dst[k]) * a), 0, 255);
 							}
+						}
+						if (normalize_blur) {
+							hw_normal::write(dst, hw_normal::decode(dst));
 						}
 						tx.dirty = tx.unsaved = true;
 						continue;
@@ -1374,6 +1433,24 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 					}
 					acc = wgt;
 					const uint8_t *base = &tl.before[li * 4];
+					if (normal == HewnDock::TN_HEIGHT) {
+						auto &rect = changed[{ ps.target, tile }];
+						const Rect2i pixel(X, Y, 1, 1);
+						rect = rect.has_area() ? rect.merge(pixel) : pixel;
+						continue;
+					}
+					if (normal >= 0) {
+						const Vector3 n = hw_normal::decode(base);
+						Vector3 goal = direction;
+						if (normal == HewnDock::TN_STAMP) {
+							const Vector3 stamp = hw_normal::decode(col);
+							const Vector2 xy(stamp.x, -stamp.y);
+							goal = hw_normal::unit(hw_normal::combine(n, frame.project(xy.rotated(angle), xy.length(), stamp.z)));
+						}
+						hw_normal::write(dst, n.lerp(goal, acc));
+						tx.dirty = tx.unsaved = true;
+						continue;
+					}
 					float bc[4] = { base[0] / 255.0f, base[1] / 255.0f, base[2] / 255.0f, base[3] / 255.0f };
 					float out[4];
 					if (tp_tool == 1) {
@@ -1427,6 +1504,46 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 				}
 			}
 		}
+	}
+	// Recompute the slope of the stroke's maximum coverage, including earlier
+	// dabs bordering a changed texel. Only write inside the painted footprint.
+	for (const auto &entry : changed) {
+		const int id = entry.first.first;
+		auto &tx = tp_tex[id];
+		const int columns = (tx.w + TILE - 1) / TILE;
+		auto sample_height = [&](int x, int y, const uint8_t **before = nullptr) {
+			x = (x + tx.w) % tx.w;
+			y = (y + tx.h) % tx.h;
+			const auto it = tp_stroke.find({ id, y / TILE * columns + x / TILE });
+			if (it == tp_stroke.end()) {
+				return 0.f;
+			}
+			const int index = (y % TILE) * MIN(TILE, tx.w - x / TILE * TILE) + x % TILE;
+			if (before) {
+				*before = &it->second.before[index * 4];
+			}
+			return it->second.w[index];
+		};
+		const Rect2i box = entry.second.grow(1);
+		const float scale = d->tp_normal_invert->is_pressed() ? -4.f : 4.f;
+		for (int y = box.position.y; y < box.get_end().y; ++y) {
+			for (int x = box.position.x; x < box.get_end().x; ++x) {
+				const uint8_t *base = nullptr;
+				if (sample_height(x, y, &base) <= 0.f) {
+					continue;
+				}
+				const float dx = sample_height(x - 1, y) - sample_height(x + 1, y);
+				const float dy = sample_height(x, y + 1) - sample_height(x, y - 1);
+				uint8_t *dst = &tx.px[(((y + tx.h) % tx.h) * tx.w + (x + tx.w) % tx.w) * 4];
+				if (dx == 0.f && dy == 0.f) {
+					memcpy(dst, base, 3);
+				} else {
+					const Vector3 delta = Vector3(scale * dx, scale * dy, 1).normalized();
+					hw_normal::write(dst, hw_normal::combine(hw_normal::decode(base), delta));
+				}
+			}
+		}
+		tx.dirty = tx.unsaved = true;
 	}
 }
 
@@ -1484,7 +1601,7 @@ PackedByteArray HewnPaintUndo::read(const Tile &tile) const {
 // Save the changed tiles directly in the history. Compress each pair before advancing
 // so a large fill never needs uncompressed copies of the entire result.
 void HewnEditorPlugin::_tp_stroke_end() {
-	if (tp_painting && !tp_moved && tp_tool <= 2) {
+	if (tp_painting && !tp_moved && _tp_brush_tool()) {
 		_tp_dab(tp_last, 1.0f, Vector2()); // a click uses the view captured at press
 	}
 	tp_painting = false;
@@ -1525,10 +1642,10 @@ void HewnEditorPlugin::_tp_stroke_end() {
 	if (by_tex.empty()) {
 		return;
 	}
-	static const char *names[6] = { "Texture Paint: Draw", "Texture Paint: Erase", "Texture Paint: Blur", "Texture Paint: Fill", "Texture Paint: Draw", "Texture Paint: Pencil" };
+	static const char *names[7] = { "Texture Paint: Draw", "Texture Paint: Erase", "Texture Paint: Blur", "Texture Paint: Fill", "Texture Paint: Draw", "Texture Paint: Pencil", "Texture Paint: Normal Brush" };
 	EditorUndoRedoManager *ur = get_undo_redo();
 	MeshInstance3D *mi = tp_mesh();
-	ur->create_action(names[CLAMP(tp_tool, 0, 5)], UndoRedo::MERGE_DISABLE, mi ? (Object *)mi : (Object *)this);
+	ur->create_action(names[CLAMP(tp_tool, 0, 6)], UndoRedo::MERGE_DISABLE, mi ? (Object *)mi : (Object *)this);
 	for (auto &bt : by_tex) {
 		ur->add_do_method(this, "_tp_undo_apply", bt.second.ptr(), true);
 		ur->add_undo_method(this, "_tp_undo_apply", bt.second.ptr(), false);
@@ -1835,9 +1952,13 @@ void HewnEditorPlugin::_tp_pencil_segment(Camera3D *cam, const Vector2 &from, co
 		}
 		const Vector2 d = last - first;
 		const int n = (int)MIN(65536.0f, MAX(Math::abs(d.x), Math::abs(d.y)));
-		_tp_pencil_cell(prev, first);
+		if (tp_tool == 6 && dock->tp_normal_mode->get_selected() == HewnDock::TN_MOTION && from == to) {
+			return;
+		}
+		const Vector3 direction = _tp_pixel_direction(cam, prev, prev_tri, to - from);
+		_tp_pencil_cell(prev, first, direction);
 		for (int j = 1; j <= n; ++j) {
-			_tp_pencil_cell(prev, first.lerp(last, (float)j / n).round());
+			_tp_pencil_cell(prev, first.lerp(last, (float)j / n).round(), direction);
 		}
 	};
 	for (int i = 0; i <= steps; ++i) {
@@ -1880,17 +2001,24 @@ void HewnEditorPlugin::_tp_pencil_segment(Camera3D *cam, const Vector2 &from, co
 }
 
 void HewnEditorPlugin::_tp_pencil(Camera3D *p_cam, const Vector2 &p_at) {
-	int si;
-	Vector2 cell;
-	if (!_tp_pixel(p_cam, p_at, si, cell)) {
+	if (tp_tool == 6 && dock->tp_normal_mode->get_selected() == HewnDock::TN_MOTION) {
 		return;
 	}
-	_tp_pencil_cell(si, cell);
+	int si, tri;
+	Vector3 b;
+	if (!_tp_hit(p_cam, p_at, si, tri, b) || tp_surf[si].target < 0) {
+		return;
+	}
+	const auto &s = tp_surf[si];
+	const Vector2 cell = (s.uv[s.idx[tri * 3]] * b.x + s.uv[s.idx[tri * 3 + 1]] * b.y + s.uv[s.idx[tri * 3 + 2]] * b.z).floor();
+	if (cell.is_finite()) {
+		_tp_pencil_cell(si, cell, _tp_pixel_direction(p_cam, si, tri, Vector2()));
+	}
 }
 
-void HewnEditorPlugin::_tp_pencil_cell(int si, const Vector2 &cell) {
+void HewnEditorPlugin::_tp_pencil_cell(int si, const Vector2 &cell, const Vector3 &direction) {
 	const int id = tp_surf[si].target;
-	if ((tp_first_target >= 0 && id != tp_first_target) || !paint_in_place(tp_tex[id].path, dock->tp_mask)) {
+	if ((tp_first_target >= 0 && id != tp_first_target) || !paint_in_place(tp_tex[id].path, _tp_write_mask())) {
 		return;
 	}
 	HwPaintTexture &t = tp_tex[id];
@@ -1898,6 +2026,11 @@ void HewnEditorPlugin::_tp_pencil_cell(int si, const Vector2 &cell) {
 	const Color color = dock->tp_color->get_pick_color();
 	uint8_t *pixel = &t.px[((size_t)y * t.w + x) * 4];
 	_tp_tile(id, (y / TILE) * ((t.w + TILE - 1) / TILE) + x / TILE);
+	if (tp_tool == 6) {
+		hw_normal::write(pixel, direction);
+		t.dirty = t.unsaved = true;
+		return;
+	}
 	for (int k = 0; k < 4; k++) {
 		if (dock->tp_mask & (1 << k)) {
 			pixel[k] = (uint8_t)CLAMP((int)std::lround(color[k] * 255.0f), 0, 255);
@@ -2045,13 +2178,25 @@ void HewnEditorPlugin::_tp_load_stamp() {
 	if (!dock) {
 		return;
 	}
-	Ref<Texture2D> st = dock->tp_stamp ? Ref<Texture2D>(dock->tp_stamp->get_edited_resource()) : Ref<Texture2D>();
-	const uint64_t sid = st.is_valid() ? st->get_instance_id() : 0;
+	const bool normal_stamp = tp_tool == 6 && dock->tp_normal_mode->get_selected() == HewnDock::TN_STAMP;
+	auto *picker = normal_stamp ? dock->tp_normal_stamp : dock->tp_stamp;
+	Ref<Texture2D> st = picker ? Ref<Texture2D>(picker->get_edited_resource()) : Ref<Texture2D>();
+	const uint64_t sid = st.is_valid() ? (st->get_instance_id() << 1) | uint64_t(normal_stamp) : 0;
 	if (sid != tp_stamp_id) {
 		tp_stamp_id = sid;
 		tp_stamp_w = tp_stamp_h = 0;
 		tp_stamp_px.clear();
-		if (st.is_valid() && image_pixels(st->get_image(), tp_stamp_px, tp_stamp_w, tp_stamp_h)) {
+		// Imported normal maps can lose the blue and alpha channels.
+		Ref<Image> img;
+		if (st.is_valid()) {
+			if (normal_stamp && writable_picture(st->get_path())) {
+				img = Image::load_from_file(ProjectSettings::get_singleton()->globalize_path(st->get_path()));
+			}
+			if (img.is_null()) {
+				img = st->get_image();
+			}
+		}
+		if (image_pixels(img, tp_stamp_px, tp_stamp_w, tp_stamp_h)) {
 			tp_stamp_alpha = false;
 			for (size_t i = 3; i < tp_stamp_px.size(); i += 4) {
 				if (tp_stamp_px[i] < 250) {

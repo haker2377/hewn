@@ -76,7 +76,11 @@ void fragment() {
 	if (preview > 0) {
 		vec4 raw = texture(picture, pixel / picture_size);
 		vec3 rgb = raw.rgb;
-		if (preview > 1) {
+		if (preview == 6) {
+			vec2 xy = raw.rg * 2.0 - 1.0;
+			vec3 n = normalize(vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))));
+			rgb = vec3(0.15 + 0.85 * max(0.0, dot(n, normalize(vec3(-0.55, 0.5, 0.7)))));
+		} else if (preview > 1) {
 			rgb = vec3(raw[preview - 2]);
 		}
 		if (!OUTPUT_IS_SRGB) {
@@ -120,7 +124,7 @@ void fragment() {
 	const bool inside = Rect2(Vector2(), view_size).has_point(mouse_pos);
 	if (tp_new_pending && inside) {
 		hit = _tp_surface_at(p_cam, mouse_pos);
-	} else if (tp_tool == 5 && inside && dock->tp_grid->is_pressed()) {
+	} else if (_tp_pixel_tool() && inside && dock->tp_grid->is_pressed()) {
 		if (!_tp_pixel(p_cam, mouse_pos, hit, cell)) {
 			hit = -1;
 		}

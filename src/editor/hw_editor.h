@@ -1043,6 +1043,18 @@ public:
 	OptionButton *tp_preview = nullptr;
 	Button *tp_channels[4] = {};
 	int tp_mask = 15;
+	enum NormalMode { TN_HEIGHT, TN_DIRECTION, TN_MOTION, TN_TILT, TN_STAMP };
+	OptionButton *tp_normal_mode = nullptr;
+	CheckBox *tp_normal_pixel = nullptr, *tp_normal_invert = nullptr, *tp_normalize = nullptr;
+	Control *tp_normal_ball = nullptr, *tp_direction_box = nullptr, *tp_colors_box = nullptr;
+	HewnDragField *tp_normal_max = nullptr, *tp_normal_angle = nullptr, *tp_azimuth = nullptr;
+	EditorResourcePicker *tp_normal_stamp = nullptr;
+	void _tp_ball_draw();
+	void _tp_ball_input(const Ref<InputEvent> &event);
+	void _tp_ball_sync();
+	void _tp_ball_angles(double value);
+	void _tp_ball_reset();
+	void _tp_set_normal(Vector3 n);
 	void _on_tp_mask(bool on, int index);
 	void _on_tp_preview(int index);
 	void _tp_slots();
@@ -2604,6 +2616,7 @@ public:
 		TOOLCOL_WP_SAMPLE,
 		TOOLCOL_TP_PENCIL,
 		TOOLCOL_EXTRUDE,
+		TOOLCOL_TP_NORMAL,
 		TOOLCOL_COUNT,
 	};
 	bool tool_shown(int p_tool) const; // the tools of the mode (object / edit / vertex paint)
@@ -3168,7 +3181,11 @@ public:
 	// pressure / tilt / speed. Each stroke is one undo step (the changed tiles); the files are written on saving.
 	bool tpaint = false, tp_detached = false;
 	ObjectID tp_node;
-	int tp_tool = 0; // 0 draw, 1 erase, 2 blur, 3 fill, 4 eyedropper, 5 pencil
+	int tp_tool = 0; // 0 draw, 1 erase, 2 blur, 3 fill, 4 eyedropper, 5 pencil, 6 normal brush
+	bool _tp_pixel_tool() const;
+	bool _tp_brush_tool() const;
+	int _tp_write_mask() const;
+	Vector3 _tp_pixel_direction(Camera3D *cam, int si, int tri, Vector2 motion) const;
 	float tp_radius = 30.0f, tp_strength = 1.0f;
 	std::vector<HwPaintTexture> tp_tex;
 	std::vector<HwPaintSurface> tp_surf;
@@ -3189,7 +3206,7 @@ public:
 	Vector3 tp_anchor;
 	void _tp_anchor(Camera3D *cam, const Vector2 &at);
 	void _tp_pencil_segment(Camera3D *cam, const Vector2 &from, const Vector2 &to);
-	void _tp_pencil_cell(int si, const Vector2 &cell);
+	void _tp_pencil_cell(int si, const Vector2 &cell, const Vector3 &direction);
 	bool tp_painting = false, tp_moved = false, tp_resizing = false, tp_resize_strength = false;
 	Vector2 tp_last, tp_resize_at, tp_stencil_from;
 	float tp_resize_r0 = 0.0f, tp_resize_s0 = 0.0f, tp_left = 0.0f, tp_speed = 0.0f, tp_pressure = 1.0f;

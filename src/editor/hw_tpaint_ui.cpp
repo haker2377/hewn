@@ -2,6 +2,10 @@
 // what it draws over the view (the stencil, the brush), its header (what is painted, the brush, the pen, the
 // stamp, the stencil) and its menu.
 #include "hw_editor.h"
+#include "hw_normal_brush.h"
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
+#include <godot_cpp/classes/texture_rect.hpp>
 #include "hw_editor_util.h"
 
 #include <godot_cpp/classes/check_box.hpp>
@@ -49,9 +53,9 @@ static Vector2 line_origin(Camera3D *cam, Vector2 press, Vector2 cursor, bool ha
 
 void HewnEditorPlugin::_tp_wheel(const Ref<InputEventMouseButton> &mb) {
 	const float f = mb->get_button_index() == MOUSE_BUTTON_WHEEL_UP ? 1.1f : 1.0f / 1.1f;
-	if ((mb->is_ctrl_pressed() || mb->is_meta_pressed()) && tp_tool <= 3) {
+	if ((mb->is_ctrl_pressed() || mb->is_meta_pressed()) && (_tp_brush_tool() || tp_tool == 3)) {
 		tp_strength = CLAMP(tp_strength * f, 0.01f, 1.0f);
-	} else if (tp_tool <= 2) {
+	} else if (_tp_brush_tool()) {
 		tp_radius = CLAMP(tp_radius * f, 1.0f, 2000.0f);
 	} else {
 		return;
@@ -129,7 +133,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			dock->_on_tp_reset();
 			return AFTER_GUI_INPUT_STOP;
 		}
-		if ((tp_tool <= 2 || (tp_tool == 3 && shift)) && (code == KEY_BRACKETLEFT || code == KEY_BRACKETRIGHT) && !ctrl && !alt) {
+		if ((_tp_brush_tool() || (tp_tool == 3 && shift)) && (code == KEY_BRACKETLEFT || code == KEY_BRACKETRIGHT) && !ctrl && !alt) {
 			const float f = code == KEY_BRACKETRIGHT ? 1.15f : 1.0f / 1.15f;
 			if (shift) {
 				tp_strength = CLAMP(tp_strength * f, 0.01f, 1.0f);
@@ -164,7 +168,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 		}
 		return AFTER_GUI_INPUT_STOP;
 	}
-	const bool stencil_on = tp_tool <= 2 && dock && dock->tp_stencil_btn && dock->tp_stencil_btn->is_pressed() && tp_stencil_w > 0;
+	const bool stencil_on = _tp_brush_tool() && dock && dock->tp_stencil_btn && dock->tp_stencil_btn->is_pressed() && tp_stencil_w > 0;
 	if (mm.is_valid()) {
 		const float pr = mm->get_pressure();
 		tp_pressure = pr > 0.0f ? pr : 1.0f; // (a mouse has no pressure: full)
@@ -256,13 +260,13 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 		mouse_pos = mb->get_position();
 		const bool ctrl = !line_commit && (mb->is_ctrl_pressed() || mb->is_meta_pressed()), shift = !line_commit && mb->is_shift_pressed();
 		if (!line_commit && mb->is_alt_pressed()) {
-			if (tp_tool <= 2 || tp_tool == 5) {
+			if (_tp_brush_tool() || _tp_pixel_tool()) {
 				tp_line = true;
 				tp_line_from = mouse_pos;
 			}
 			return AFTER_GUI_INPUT_STOP;
 		}
-		if (((shift || ctrl) && tp_tool <= 2) || (ctrl && tp_tool == 3)) {
+		if (((shift || ctrl) && _tp_brush_tool()) || (ctrl && tp_tool == 3)) {
 			tp_pick_pending = ctrl && !shift;
 			tp_resize_strength = ctrl;
 			tp_resizing = true;
@@ -276,14 +280,21 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			return AFTER_GUI_INPUT_STOP;
 		}
 		const bool paint = tp_tool != 4 && !ctrl;
-		if (paint && !dock->tp_mask) {
+		if (paint && tp_tool == 6 && dock->tp_normal_mode->get_selected() == HewnDock::TN_STAMP) {
+			_tp_load_stamp();
+			if (!tp_stamp_w) {
+				EditorInterface::get_singleton()->get_editor_toaster()->push_toast(T("Choose a normal map in Stamp"), EditorToaster::SEVERITY_WARNING);
+				return AFTER_GUI_INPUT_STOP;
+			}
+		}
+		if (paint && !_tp_write_mask()) {
 			return AFTER_GUI_INPUT_STOP;
 		}
 		int surface = _tp_surface_at(p_cam, mouse_pos);
 		if (line_commit && surface < 0) {
 			surface = _tp_surface_at(p_cam, start);
 		}
-		if (surface < 0 && (tp_tool >= 3 || !paint)) {
+		if (surface < 0 && (!_tp_brush_tool() || !paint)) {
 			return AFTER_GUI_INPUT_STOP;
 		}
 		if (!_tp_prepare(paint && surface >= 0, false, surface)) {
@@ -293,7 +304,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			}
 			return AFTER_GUI_INPUT_STOP;
 		}
-		if (tp_tool <= 2 && !ctrl) {
+		if (_tp_brush_tool() && !ctrl) {
 			_tp_view(p_cam);
 		}
 		if (tp_tool == 4 || ctrl) {
@@ -314,7 +325,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 		tp_seed = (uint32_t)Time::get_singleton()->get_ticks_usec();
 		if (line_commit) {
 			tp_moved = true;
-			if (tp_tool == 5) {
+			if (_tp_pixel_tool()) {
 				_tp_pencil_segment(p_cam, start, mouse_pos);
 			} else if (start.distance_squared_to(mouse_pos) < 1e-6f) {
 				_tp_dab(start, 1.0f, Vector2());
@@ -327,7 +338,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			update_overlays();
 			return AFTER_GUI_INPUT_STOP;
 		}
-		if (tp_tool == 5) {
+		if (_tp_pixel_tool()) {
 			_tp_pencil(p_cam, mouse_pos);
 			tp_moved = true;
 			update_overlays();
@@ -344,7 +355,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 	}
 	if (mm.is_valid()) {
 		mouse_pos = mm->get_position();
-		if (tp_painting && tp_tool == 5) {
+		if (tp_painting && _tp_pixel_tool()) {
 			_tp_pencil_segment(p_cam, tp_last, mouse_pos);
 			tp_last = mouse_pos;
 		} else if (tp_painting) {
@@ -376,7 +387,7 @@ void HewnEditorPlugin::_draw_tpaint(Control *p_overlay, Camera3D *p_cam) {
 	}
 	_tp_load_stamp();
 	// the stencil: its picture where it lies, see-through
-	if (tp_tool <= 2 && dock->tp_stencil_btn && dock->tp_stencil_btn->is_pressed() && tp_stencil_w > 0) {
+	if (_tp_brush_tool() && dock->tp_stencil_btn && dock->tp_stencil_btn->is_pressed() && tp_stencil_w > 0) {
 		Ref<Texture2D> st = dock->tp_stencil->get_edited_resource();
 		if (!tp_stencil_placed) {
 			const Vector2 sz = p_overlay->get_size();
@@ -400,7 +411,7 @@ void HewnEditorPlugin::_draw_tpaint(Control *p_overlay, Camera3D *p_cam) {
 		p_overlay->draw_line(from, mouse_pos, Color(0, 0, 0, 0.7f), 3 * es, true);
 		p_overlay->draw_line(from, mouse_pos, Color(1, 1, 1, 0.95f), es, true);
 	}
-	if (tp_tool <= 2 && !tp_stencil_drag && !Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) &&
+	if (_tp_brush_tool() && !tp_stencil_drag && !Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) &&
 			Input::get_singleton()->get_mouse_mode() != Input::MOUSE_MODE_CAPTURED) {
 		const Vector2 at = tp_resizing ? tp_resize_at : mouse_pos;
 		const Color ring = tp_tool == 1 ? Color(1.0f, 0.55f, 0.55f, 0.9f) : tp_tool == 2 ? Color(0.6f, 0.85f, 1.0f, 0.9f) : Color(1, 1, 1, 0.9f);
@@ -557,7 +568,7 @@ void HewnDock::build_tpaint_bar() {
 		return h;
 	};
 	// Bits follow tp_tool's order.
-	constexpr int draw = 1 << 0, brush = draw | (1 << 1) | (1 << 2), fill = 1 << 3, eyedropper = 1 << 4, pencil = 1 << 5;
+	constexpr int draw = 1 << 0, normal = 1 << 6, brush = normal | draw | (1 << 1) | (1 << 2), fill = 1 << 3, eyedropper = 1 << 4, pencil = 1 << 5;
 	auto row2 = [&](int tools) {
 		PanelContainer *p = memnew(PanelContainer);
 		HBoxContainer *h = styled(p);
@@ -636,7 +647,7 @@ void HewnDock::build_tpaint_bar() {
 	tp_uv->set_name("TPUV");
 	tp_uv->connect("item_selected", callable_mp(this, &HewnDock::_on_tp_target));
 	_paint_channel_buttons(row1(), true);
-	tp_preview = option(row1(), { "Material", "Texture", "R", "G", "B", "A" }, "Preview the material, texture or one channel in grayscale");
+	tp_preview = option(row1(), { "Material", "Texture", "R", "G", "B", "A", "Relief" }, "Preview the material, texture, channel or relief");
 	tp_preview->set_name("TPPreview");
 	tp_preview->connect("item_selected", callable_mp(this, &HewnDock::_on_tp_preview));
 	HBoxContainer *sb2 = row1();
@@ -702,7 +713,61 @@ void HewnDock::build_tpaint_bar() {
 	pm->connect("id_pressed", callable_mp(this, &HewnDock::_on_tp_menu));
 	mb->add_child(tp_menu);
 	// the second row: the brush
-	HBoxContainer *cb = row2(draw | fill | pencil | eyedropper);
+	tp_normalize = check(row2(1 << 2), T("Normalize"), false);
+	tp_normalize->set_name("TPNormalize");
+	HBoxContainer *nb = row2(normal);
+	tp_normal_mode = option(nb, { "Height", "Direction", "Stroke Direction", "Pen Tilt", "Normal Stamp" }, "Normal Brush");
+	tp_normal_mode->set_name("TPNormalMode");
+	tp_normal_mode->connect("item_selected", callable_mp(this, &HewnDock::_on_tp_changed).unbind(1));
+	tp_normal_invert = check(nb, T("Invert"), false);
+	tp_normal_invert->set_name("TPNormalInvert");
+	HBoxContainer *max_box = memnew(HBoxContainer);
+	nb->add_child(max_box);
+	label(max_box, T("Max Angle"));
+	tp_normal_max = field(max_box, 0, 90, 1, 45, T("Max Angle"), true);
+	tp_normal_max->set_name("TPNormalMax");
+	tp_normal_pixel = check(nb, T("1 Pixel"), false);
+	tp_normal_pixel->set_name("TPNormalPixel");
+	HBoxContainer *dir = row2(normal);
+	tp_direction_box = Object::cast_to<Control>(dir->get_parent());
+	VBoxContainer *ball = popup(dir, "Sphere", "Normal direction", "TPNormalBallMenu");
+	ball->get_parent()->connect("about_to_popup", callable_mp(this, &HewnDock::_tp_ball_sync));
+	TextureRect *disk = memnew(TextureRect);
+	disk->set_expand_mode(TextureRect::EXPAND_IGNORE_SIZE);
+	disk->set_custom_minimum_size(Vector2(190, 190) * es);
+	disk->set_h_size_flags(Control::SIZE_SHRINK_CENTER);
+	Ref<Image> img = Image::create_empty(256, 256, false, Image::FORMAT_RGBA8);
+	for (int y = 0; y < 256; ++y) {
+		for (int x = 0; x < 256; ++x) {
+			const Vector2 xy = Vector2(x - 127.5f, 127.5f - y) / 127.5f;
+			if (xy.length_squared() <= 1) {
+				img->set_pixel(x, y, hw_normal::encode(Vector3(xy.x, xy.y, Math::sqrt(1.f - xy.length_squared()))));
+			}
+		}
+	}
+	disk->set_texture(ImageTexture::create_from_image(img));
+	ball->add_child(disk);
+	tp_normal_ball = memnew(Control);
+	tp_normal_ball->set_name("TPNormalBall");
+	disk->add_child(tp_normal_ball);
+	tp_normal_ball->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+	tp_normal_ball->connect("draw", callable_mp(this, &HewnDock::_tp_ball_draw));
+	tp_normal_ball->connect("gui_input", callable_mp(this, &HewnDock::_tp_ball_input));
+	HBoxContainer *angles = memnew(HBoxContainer);
+	ball->add_child(angles);
+	label(angles, T("Angle"));
+	tp_normal_angle = field(angles, 0, 90, 1, 0, T("Angle"));
+	label(angles, T("Azimuth"));
+	tp_azimuth = field(angles, -180, 180, 1, 0, T("Azimuth"));
+	for (auto *f : { tp_normal_angle, tp_azimuth }) {
+		f->connect("value_changed", callable_mp(this, &HewnDock::_tp_ball_angles));
+	}
+	Button *reset = memnew(Button);
+	reset->set_text(T("Flat Normal"));
+	reset->connect("pressed", callable_mp(this, &HewnDock::_tp_ball_reset));
+	ball->add_child(reset);
+	HBoxContainer *cb = row2(draw | fill | pencil | eyedropper | normal);
+	tp_colors_box = Object::cast_to<Control>(cb->get_parent());
 	PanelContainer *pair = memnew(PanelContainer);
 	{
 		Ref<StyleBoxEmpty> ps;
@@ -732,6 +797,7 @@ void HewnDock::build_tpaint_bar() {
 		return c;
 	};
 	tp_color = swatch("TPColor", Color(0, 0, 0), "Color (X: swap)");
+	tp_color->connect("color_changed", callable_mp(this, &HewnDock::_tp_ball_sync).unbind(1));
 	tp_color2 = swatch("TPColor2", Color(1, 1, 1), "Second color (X: swap)");
 	Button *rs = memnew(Button);
 	rs->set_flat(true);
@@ -777,9 +843,11 @@ void HewnDock::build_tpaint_bar() {
 	tp_speed_full = field(sfr, 50, 20000, 10, 2000, "");
 	// the stamp
 	VBoxContainer *sv = popup(br, "Stamp", "A picture as the brush's tip, its spacing and its chance", "TPStamp");
-	label(sv, T("Stamp picture (empty: round)"));
+	label(sv, T("Stamp picture"));
 	tp_stamp = picker(sv, "Texture2D", "");
 	tp_stamp->set_name("TPStampPicture");
+	tp_normal_stamp = picker(sv, "Texture2D", T("Normal Stamp"));
+	tp_normal_stamp->set_name("TPNormalStamp");
 	tp_stamp_colors = check(sv, T("Its own colors"), false);
 	tp_follow = check(sv, T("Turns along the stroke"), false);
 	GridContainer *sg = memnew(GridContainer);
@@ -849,6 +917,29 @@ void HewnDock::sync_tpaint_bar() {
 	for (const auto &block : tp_blocks) {
 		block.first->set_visible(on && (block.second & (1 << plugin->tp_tool)));
 	}
+	if (on && tp_normal_mode) {
+		const int mode = tp_normal_mode->get_selected();
+		const bool normal = plugin->tp_tool == 6;
+		const bool stamp = normal && mode == TN_STAMP;
+		tp_normal_pixel->set_visible(mode != TN_HEIGHT && mode != TN_STAMP);
+		Object::cast_to<Control>(tp_normal_max->get_parent())->set_visible(mode == TN_MOTION || mode == TN_TILT);
+		tp_normal_invert->set_visible(mode == TN_HEIGHT);
+		tp_stamp->set_visible(!stamp);
+		tp_normal_stamp->set_visible(stamp);
+		tp_stamp_colors->set_visible(!normal);
+		if (normal) {
+			tp_direction_box->set_visible(mode == TN_DIRECTION);
+			tp_colors_box->set_visible(mode == TN_DIRECTION);
+			if (plugin->_tp_pixel_tool()) {
+				for (const auto &block : tp_blocks) {
+					if (block.second & 1 && block.first != tp_colors_box) {
+						block.first->hide();
+					}
+				}
+			}
+		}
+		Object::cast_to<Control>(tp_channels[0]->get_parent()->get_parent())->set_visible(!normal && !(plugin->tp_tool == 2 && tp_normalize->is_pressed()));
+	}
 	if (on && plugin->tp_tool == 3 && tp_region) {
 		const bool by_color = tp_region->get_selected() == TP_COLOR;
 		tp_flood_box->set_visible(by_color);
@@ -870,6 +961,55 @@ void HewnDock::sync_tpaint_bar() {
 		tp_radius_field->set_value_no_signal(plugin->tp_radius);
 		tp_strength_field->set_value_no_signal(plugin->tp_strength);
 	}
+}
+
+void HewnDock::_tp_ball_draw() {
+	const Vector3 n = hw_normal::decode(tp_color->get_pick_color());
+	const Vector2 r = tp_normal_ball->get_size() * 0.5f;
+	const Vector2 p = r + Vector2(n.x, -n.y) * r;
+	tp_normal_ball->draw_circle(p, r.x * 0.06f, Color(0, 0, 0), false, 4.f, true);
+	tp_normal_ball->draw_circle(p, r.x * 0.06f, Color(1, 1, 1), false, 2.f, true);
+}
+
+void HewnDock::_tp_ball_input(const Ref<InputEvent> &event) {
+	Ref<InputEventMouseButton> mb = event;
+	Ref<InputEventMouseMotion> mm = event;
+	Vector2 p;
+	if (mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MOUSE_BUTTON_LEFT) {
+		p = mb->get_position();
+	} else if (mm.is_valid() && mm->get_button_mask().has_flag(MOUSE_BUTTON_MASK_LEFT)) {
+		p = mm->get_position();
+	} else {
+		return;
+	}
+	const Vector2 xy = (p * 2.f / tp_normal_ball->get_size() - Vector2(1, 1)).limit_length();
+	_tp_set_normal(Vector3(xy.x, -xy.y, Math::sqrt(MAX(0.f, 1.f - xy.length_squared()))));
+	_tp_ball_sync();
+}
+
+void HewnDock::_tp_set_normal(Vector3 n) {
+	Color c = hw_normal::encode(n);
+	c.a = tp_color->get_pick_color().a;
+	tp_color->set_pick_color(c);
+	tp_normal_ball->queue_redraw();
+}
+
+void HewnDock::_tp_ball_sync() {
+	const Vector3 n = hw_normal::decode(tp_color->get_pick_color());
+	tp_normal_angle->set_value_no_signal(Math::rad_to_deg(Math::acos(n.z)));
+	tp_azimuth->set_value_no_signal(Math::rad_to_deg(Vector2(n.x, n.y).angle()));
+	tp_normal_ball->queue_redraw();
+}
+
+void HewnDock::_tp_ball_angles(double) {
+	const float a = Math::deg_to_rad(tp_normal_angle->get_value());
+	const float b = Math::deg_to_rad(tp_azimuth->get_value());
+	_tp_set_normal(Vector3(Math::cos(b) * Math::sin(a), Math::sin(b) * Math::sin(a), Math::cos(a)));
+}
+
+void HewnDock::_tp_ball_reset() {
+	_tp_set_normal(Vector3(0, 0, 1));
+	_tp_ball_sync();
 }
 
 void HewnDock::_on_tp_changed() {

@@ -1624,10 +1624,96 @@ func _test_paint_targets(scene: Node) -> void:
 					painted = painted or pixel.g8 < 128
 			check(protected and painted, "targets: masked stroke " + tool)
 			await undo(mesh)
+		base.find_child("Tool42", true, false).pressed.emit()
+		var normal := base.find_child("TPNormalMode", true, false) as OptionButton
+		var single := base.find_child("TPNormalPixel", true, false) as CheckBox
+		var invert := base.find_child("TPNormalInvert", true, false) as CheckBox
+		var ball := base.find_child("TPNormalBall", true, false) as Control
+		normal.select(1)
+		normal.item_selected.emit(1)
+		var press := InputEventMouseButton.new()
+		press.pressed = true
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.position = ball.size * Vector2(0.8, 0.5)
+		ball.gui_input.emit(press)
+		check(is_equal_approx(color.color.r, 0.8) and is_equal_approx(color.color.b, 0.9), "targets: sphere sets brush color")
+		color.color = Color(0.5, 0.8, 0.9, 0)
+		await _tp_file(file, false)
+		var before := Image.load_from_file(ProjectSettings.globalize_path(file))
+		var raised: Image
+		var stamp_path := "res://tests/" + prefix + "stamp.png"
+		var stamp := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+		stamp.fill(Color(0.8, 0.5, 0.9))
+		stamp.save_png(stamp_path)
+		EditorInterface.get_resource_filesystem().update_file(stamp_path)
+		EditorInterface.get_resource_filesystem().reimport_files(PackedStringArray([stamp_path]))
+		var picker := base.find_child("TPNormalStamp", true, false) as EditorResourcePicker
+		picker.edited_resource = load(stamp_path)
+		var normalize := base.find_child("TPNormalize", true, false) as CheckBox
+		for i in [1, 2, 3, 4, 0, 0]:
+			normal.select(i)
+			normal.item_selected.emit(i)
+			single.button_pressed = i != 0
+			invert.button_pressed = raised != null
+			if i == 2:
+				await drag(at, at + Vector2(12, 0))
+			elif i == 3:
+				var motion := InputEventMouseMotion.new()
+				motion.position = at
+				motion.global_position = surf.get_global_rect().position + at
+				motion.tilt = Vector2(0.5, 0)
+				surf.gui_input.emit(motion)
+				await button(at, MOUSE_BUTTON_LEFT, true)
+				await button(at, MOUSE_BUTTON_LEFT, false)
+			else:
+				await click(at)
+			await _tp_file(file, false)
+			var result := Image.load_from_file(ProjectSettings.globalize_path(file))
+			var count := 0
+			var valid := true
+			for y in result.get_height():
+				for x in result.get_width():
+					var c := result.get_pixel(x, y)
+					if c == initial:
+						continue
+					count += 1
+					var n := Vector3(c.r, c.g, c.b) * 2 - Vector3.ONE
+					valid = valid and c.a8 == 255 and absf(n.length() - 1) < 0.01
+					if i == 1:
+						valid = valid and c.g8 == 204 and c.r8 == 128
+					elif i == 3:
+						valid = valid and absf(n.z - cos(PI / 8)) < 0.01
+					elif raised:
+						var other := raised.get_pixel(x, y)
+						valid = valid and absf(other.r + c.r - 1) < 0.01 and absf(other.g + c.g - 1) < 0.01
+			check(valid and count > 0 and (i != 1 or count == 1), "targets: normal mode %d (%d pixels)" % [i, count])
+			if i == 1:
+				base.find_child("Tool32", true, false).pressed.emit()
+				normalize.button_pressed = true
+				await click(at)
+				await _tp_file(file, false)
+				var blurred := Image.load_from_file(ProjectSettings.globalize_path(file))
+				var unit := true
+				for y in blurred.get_height():
+					for x in blurred.get_width():
+						var c := blurred.get_pixel(x, y)
+						unit = unit and absf((Vector3(c.r, c.g, c.b) * 2 - Vector3.ONE).length() - 1) < 0.01
+				check(unit and blurred.get_data() != result.get_data(), "targets: normalized blur")
+				await undo(mesh)
+				normalize.button_pressed = false
+				base.find_child("Tool42", true, false).pressed.emit()
+			if i == 0:
+				raised = result
+			await undo(mesh)
+			await _tp_file(file, false)
+			var restored := Image.load_from_file(ProjectSettings.globalize_path(file))
+			check(restored.get_data() == before.get_data(), "targets: undo normal brush")
+		picker.edited_resource = null
+		invert.button_pressed = false
 		base.find_child("Tool30", true, false).pressed.emit()
 		for c in ["R", "B", "A"]:
 			base.find_child("TPChannel" + c, true, false).button_pressed = true
-		for i in [1, 2, 5, 0]:
+		for i in [1, 2, 5, 6, 0]:
 			preview.select(i)
 			preview.item_selected.emit(i)
 			await frames(2)
