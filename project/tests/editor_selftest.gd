@@ -1484,6 +1484,178 @@ func _test_texture_fill(scene: Node) -> void:
 	await frames(5)
 
 
+func _test_paint_symmetry(scene: Node) -> void:
+	var base := EditorInterface.get_base_control()
+	var m := MeshInstance3D.new()
+	m.name = "PaintSymmetry%d" % Time.get_ticks_usec()
+	var prefix := m.name.to_snake_case() + "_"
+	var mat := StandardMaterial3D.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	# Opposite sides have separate islands, the second rotated by 90 degrees.
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-1,1,0.2), Vector3(1,1,0.2), Vector3(-1,-1,0.2), Vector3(1,-1,0.2),
+		Vector3(-1,1,-0.2), Vector3(1,1,-0.2), Vector3(-1,-1,-0.2), Vector3(1,-1,-0.2)])
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([
+		Vector2.ZERO, Vector2(0.5,0), Vector2(0,1), Vector2(0.5,1),
+		Vector2(1,0), Vector2(1,1), Vector2(0.5,0), Vector2(0.5,1)])
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0,1,2, 1,3,2, 4,6,5, 5,6,7])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, mat)
+	m.mesh = mesh
+	scene.add_child(m)
+	m.owner = scene
+	await select_node(m)
+	m.global_basis = cam.global_basis * Basis(Vector3.BACK, 0.4) * Basis.from_scale(Vector3(0.9, 1.1, 1))
+	m.global_position = cam.global_basis.x * 0.12
+	base.find_child("InteractionMode", true, false).get_popup().id_pressed.emit(5)
+	await frames(3)
+	var width := base.find_child("TPWidth", true, false)
+	var height := base.find_child("TPHeight", true, false)
+	var radius := base.find_child("TPRadius", true, false)
+	var old := Vector3(width.get_value(), height.get_value(), radius.get_value())
+	width.set_value(128)
+	height.set_value(64)
+	radius.set_value(8)
+	var color := base.find_child("TPColor", true, false) as ColorPickerButton
+	var old_color := color.color
+	color.color = Color.BLACK
+	var buttons := []
+	var previous := []
+	for axis in ["X", "Y", "Z"]:
+		var b := base.find_child("TPSymmetry" + axis, true, false) as Button
+		buttons.append(b)
+		previous.append(b.button_pressed)
+		b.button_pressed = false
+	base.find_child("TPNew", true, false).pressed.emit()
+	await frames(8)
+	var path := mat.albedo_texture.resource_path
+	var original := Image.load_from_file(ProjectSettings.globalize_path(path)).get_data()
+	var pos := cam.unproject_position(m.to_global(Vector3(-0.45,0.55,0.2)))
+	for axis in 3:
+		buttons[axis].button_pressed = true
+		base.find_child("Tool40", true, false).pressed.emit()
+		await click(pos)
+		await _tp_file(path, true)
+		var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+		var cells := {}
+		var count := 0
+		for y in 64:
+			for x in 128:
+				if img.get_pixel(x, y).r8 == 0:
+					cells[Vector2i(x >> 5, y >> 5)] = true
+					count += 1
+		check(count == 2 << axis and cells.size() == count, "symmetry: local pencil copies %d" % count)
+		await undo(m)
+		await _tp_file(path, true)
+		check(Image.load_from_file(ProjectSettings.globalize_path(path)).get_data() == original, "symmetry: one undo")
+	base.find_child("Tool42", true, false).pressed.emit()
+	var normal := base.find_child("TPNormalMode", true, false) as OptionButton
+	var pixel := base.find_child("TPNormalPixel", true, false) as CheckBox
+	var old_mode := normal.selected
+	var old_pixel := pixel.button_pressed
+	normal.select(2)
+	normal.item_selected.emit(2)
+	pixel.button_pressed = true
+	await frames(3)
+	pos = cam.unproject_position(m.to_global(Vector3(-0.45,0.55,0.2)))
+	var finish := cam.unproject_position(m.to_global(Vector3(-0.25,0.55,0.2)))
+	await button(pos, MOUSE_BUTTON_LEFT, true, true)
+	await move(finish, false, MOUSE_BUTTON_MASK_LEFT)
+	await button(finish, MOUSE_BUTTON_LEFT, false, true)
+	await _tp_file(path, true)
+	var mapped := Image.load_from_file(ProjectSettings.globalize_path(path))
+	var signs := {}
+	for y in 64:
+		for x in 128:
+			var c := mapped.get_pixel(x, y)
+			if c != Color.WHITE:
+				signs[Vector2i(x >> 5, y >> 5)] = c
+	check(signs.size() == 8 and signs[Vector2i(0,0)].r > 0.8 and signs[Vector2i(1,0)].r < 0.2 and signs[Vector2i(2,0)].g > 0.8 and signs[Vector2i(2,1)].g < 0.2, "symmetry: reflected normals on rotated islands")
+	await undo(m)
+	pixel.button_pressed = old_pixel
+	normal.select(old_mode)
+	normal.item_selected.emit(old_mode)
+	base.find_child("Tool40", true, false).pressed.emit()
+	var end := cam.unproject_position(m.to_global(Vector3(-0.25,0.55,0.2)))
+	await button(pos, MOUSE_BUTTON_LEFT, true, true)
+	await move(end, false, MOUSE_BUTTON_MASK_LEFT)
+	await button(end, MOUSE_BUTTON_LEFT, false, true)
+	await _tp_file(path, true)
+	var lines := Image.load_from_file(ProjectSettings.globalize_path(path))
+	var strokes := {}
+	for y in 64:
+		for x in 128:
+			if lines.get_pixel(x, y).r8 == 0:
+				var key_cell := Vector2i(x >> 5, y >> 5)
+				strokes[key_cell] = strokes.get(key_cell, 0) + 1
+	check(strokes.size() == 8 and strokes.values().min() > 2, "symmetry: eight pencil lines")
+	base.find_child("Tool32", true, false).pressed.emit()
+	await click(pos)
+	await _tp_file(path, true)
+	var blurred := Image.load_from_file(ProjectSettings.globalize_path(path))
+	check(blurred.get_data() != lines.get_data(), "symmetry: blur changes lines")
+	await undo(m)
+	await _tp_file(path, true)
+	check(Image.load_from_file(ProjectSettings.globalize_path(path)).get_data() == lines.get_data(), "symmetry: undo blur")
+	await undo(m)
+	base.find_child("Tool30", true, false).pressed.emit()
+	await click(pos)
+	await _tp_file(path, true)
+	var painted := Image.load_from_file(ProjectSettings.globalize_path(path))
+	var hits := {}
+	for y in 64:
+		for x in 128:
+			if painted.get_pixel(x, y).r < 0.99:
+				hits[Vector2i(x >> 5, y >> 5)] = true
+	check(hits.size() == 8, "symmetry: brush reaches both islands")
+	base.find_child("Tool31", true, false).pressed.emit()
+	radius.set_value(22)
+	await click(pos)
+	await _tp_file(path, true)
+	var erased := Image.load_from_file(ProjectSettings.globalize_path(path))
+	var lighter := {}
+	for y in 64:
+		for x in 128:
+			if erased.get_pixel(x, y).r > painted.get_pixel(x, y).r:
+				lighter[Vector2i(x >> 5, y >> 5)] = true
+	check(lighter.size() == 8, "symmetry: eraser reaches all copies")
+	await undo(m)
+	await undo(m)
+	base.find_child("Tool33", true, false).pressed.emit()
+	var region := base.find_child("TPRegion", true, false) as OptionButton
+	var old_region := region.selected
+	region.select(2)
+	region.item_selected.emit(2)
+	await click(pos)
+	await _tp_file(path, true)
+	var filled := Image.load_from_file(ProjectSettings.globalize_path(path))
+	check(filled.get_pixel(10, 10) == Color.BLACK and filled.get_pixel(100, 10) == Color.BLACK, "symmetry: fill opposite islands")
+	await undo(m)
+	await _tp_file(path, true)
+	check(Image.load_from_file(ProjectSettings.globalize_path(path)).get_data() == original, "symmetry: undo mirrored fill")
+	region.select(old_region)
+	region.item_selected.emit(old_region)
+	for axis in 3:
+		buttons[axis].button_pressed = previous[axis]
+	color.color = old_color
+	width.set_value(old.x)
+	height.set_value(old.y)
+	radius.set_value(old.z)
+	base.find_child("Tool30", true, false).pressed.emit()
+	await key(KEY_TAB)
+	EditorInterface.get_selection().clear()
+	scene.remove_child(m)
+	m.queue_free()
+	await frames(2)
+	for file in DirAccess.get_files_at("res://tests"):
+		if file.begins_with(prefix):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path("res://tests/" + file))
+	EditorInterface.get_resource_filesystem().scan()
+	await frames(5)
+
+
 func _test_shared_paint(scene: Node) -> void:
 	var base := EditorInterface.get_base_control()
 	var m := HewnMesh3D.new()
@@ -9741,6 +9913,7 @@ func _run() -> void:
 	await _test_paint_materials(scene)
 	await _test_shared_paint(scene)
 	await _test_texture_fill(scene)
+	await _test_paint_symmetry(scene)
 	await _test_paint_targets(scene)
 	await _r89(scene)
 	await select_node(r49_m)

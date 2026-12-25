@@ -1424,6 +1424,7 @@ RU = {
     "Above and below the object's Y axis": 'Сверху и снизу по оси Y объекта',
     "In front of and behind the object's Z axis": 'Спереди и сзади по оси Z объекта',
     'Move, rotate, scale, slide; new faces are not mirrored': 'Перемещение, поворот, масштаб, скольжение; новые грани не отражаются',
+    'Mirror strokes across the local axes through the object origin': 'Отражать мазки по локальным осям относительно начала координат объекта',
     'Symmetry axes': 'Оси симметрии',
     'Symmetry X': 'Симметрия X',
     'Symmetry Y': 'Симметрия Y',

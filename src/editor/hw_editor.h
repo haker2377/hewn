@@ -1042,6 +1042,8 @@ public:
 	OptionButton *tp_into = nullptr;
 	OptionButton *tp_preview = nullptr;
 	OptionButton *tp_format = nullptr;
+	Button *tp_symmetry[3] = {};
+	int tp_symmetry_axes() const;
 	void _on_tp_format(int index);
 	Button *tp_channels[4] = {};
 	int tp_mask = 15;
@@ -1187,7 +1189,7 @@ struct HwPaintTexture {
 		dirty = false;
 	}
 };
-// a surface of the painted mesh: its triangles in the world, their texels, this view's clip coordinates
+// a surface of the painted mesh: its triangles in the world, their texels
 struct HwPaintSurface {
 	bool uv2 = false;
 	Vector2 scale = Vector2(1, 1), offset;
@@ -1196,7 +1198,6 @@ struct HwPaintSurface {
 	std::vector<Vector3> pos, nrm;
 	std::vector<Vector2> uv; // (in texels of its texture: the material's scale and offset in)
 	std::vector<int> idx;
-	std::vector<Vector4> clip;
 };
 
 class HewnMCPServer;
@@ -3187,15 +3188,21 @@ public:
 	bool _tp_pixel_tool() const;
 	bool _tp_brush_tool() const;
 	int _tp_write_mask() const;
-	Vector3 _tp_pixel_direction(Camera3D *cam, int si, int tri, Vector2 motion) const;
+	Vector3 _tp_pixel_direction(Camera3D *cam, int si, int tri, Vector2 motion, const Transform3D &mirror) const;
 	float tp_radius = 30.0f, tp_strength = 1.0f;
 	std::vector<HwPaintTexture> tp_tex;
 	std::vector<HwPaintSurface> tp_surf;
 	uint64_t tp_surf_key = 0; // (the node, its mesh, the settings the surfaces were made for)
-	std::vector<float> tp_zbuf; // this view's depth of the painted mesh (clip w), by pixel
+	struct TPPaintView {
+		Transform3D mirror;
+		Vector3 eye;
+		std::vector<std::vector<Vector4>> clip;
+		std::vector<float> depth;
+		Rect2i bounds;
+		bool ortho = false;
+	};
+	std::vector<TPPaintView> tp_views;
 	int tp_zw = 0, tp_zh = 0;
-	Transform3D tp_zcam;
-	Projection tp_proj;
 	Vector2 tp_vsize;
 	struct TPTile {
 		int tex = 0, tile = 0;
@@ -3243,14 +3250,19 @@ public:
 	bool _tp_pixel(Camera3D *p_cam, const Vector2 &p_at, int &r_surface, Vector2 &r_cell) const;
 	void _tp_pencil(Camera3D *p_cam, const Vector2 &p_at);
 	uint64_t _tp_target_key(MeshInstance3D *p_mesh) const;
+	std::vector<Transform3D> _tp_mirrors() const;
 	void _tp_view(Camera3D *p_cam);
+	void _tp_project_view(Camera3D *cam, TPPaintView &view);
+	void _tp_dab_view(const Vector2 &pos, float pressure, const Vector2 &dir, const TPPaintView &view);
+	void _tp_fill_view(Camera3D *cam, const Vector2 &pos, const Transform3D &mirror);
+	void _tp_pencil_view(Camera3D *cam, const Vector2 &from, const Vector2 &to, const Transform3D &mirror);
 	bool _tp_screen(const Vector4 &p_clip, Vector2 &r_px) const;
 	void _tp_dab(const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir);
 	void _tp_stroke_to(const Vector2 &p_pos, float p_pressure);
 	void _tp_stroke_end();
 	void _tp_fill(Camera3D *p_cam, const Vector2 &p_pos);
 	bool _tp_pick(Camera3D *p_cam, const Vector2 &p_pos, bool p_second);
-	bool _tp_hit(Camera3D *p_cam, const Vector2 &p_pos, int &r_surf, int &r_tri, Vector3 &r_bary) const;
+	bool _tp_hit(Camera3D *p_cam, const Vector2 &p_pos, int &r_surf, int &r_tri, Vector3 &r_bary, const Transform3D &mirror = Transform3D()) const;
 	TPTile &_tp_tile(int p_tex, int p_tile);
 	void _tp_flush();
 	void _tp_show(int p_tex);

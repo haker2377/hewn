@@ -1361,6 +1361,7 @@ Choose a texture. New or the first stroke creates a lossless WebP or PNG next to
 - UVs follow the material. For shaders choose a sampler and UV1 or UV2.
 - R G B A select the channels to paint. Ctrl+click isolates one or enables all.
 - Preview the material, texture or one channel in grayscale.
+- Combine X, Y and Z beside the symmetry icon to mirror strokes and fills across the object's local axes.
 - Shift + wheel or drag - radius, Ctrl - strength.
 - Ctrl+click - eyedropper, X - swap colors.
 - Alt+click - line from the last point. Alt+drag - line between two points.

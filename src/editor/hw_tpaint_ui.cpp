@@ -147,6 +147,9 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			return AFTER_GUI_INPUT_STOP;
 		}
 		if (plain && (code == KEY_B || code == KEY_E)) {
+			if (tp_painting) {
+				_tp_stroke_end();
+			}
 			tp_tool = code == KEY_B ? 0 : 1;
 			if (dock) {
 				dock->refresh();
@@ -306,7 +309,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			}
 			return AFTER_GUI_INPUT_STOP;
 		}
-		if (_tp_brush_tool() && !ctrl) {
+		if (paint) {
 			_tp_view(p_cam);
 		}
 		if (tp_tool == 4 || ctrl) {
@@ -413,8 +416,31 @@ void HewnEditorPlugin::_draw_tpaint(Control *p_overlay, Camera3D *p_cam) {
 		p_overlay->draw_line(from, mouse_pos, Color(0, 0, 0, 0.7f), 3 * es, true);
 		p_overlay->draw_line(from, mouse_pos, Color(1, 1, 1, 0.95f), es, true);
 	}
-	if (_tp_brush_tool() && !tp_stencil_drag && !Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) &&
-			Input::get_singleton()->get_mouse_mode() != Input::MOUSE_MODE_CAPTURED) {
+	const bool show_cursor = !tp_stencil_drag && !Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) &&
+			Input::get_singleton()->get_mouse_mode() != Input::MOUSE_MODE_CAPTURED;
+	if (show_cursor && tp_tool != 4 && dock->tp_symmetry_axes()) {
+		const Vector2 at = tp_resizing ? tp_resize_at : mouse_pos;
+		const auto mirrors = _tp_mirrors();
+		for (size_t i = 1; i < mirrors.size(); ++i) {
+			int si, tri;
+			Vector3 b;
+			if (!_tp_hit(p_cam, at, si, tri, b, mirrors[i])) {
+				continue;
+			}
+			const auto &s = tp_surf[si];
+			const Vector3 hit = s.pos[s.idx[tri * 3]] * b.x + s.pos[s.idx[tri * 3 + 1]] * b.y + s.pos[s.idx[tri * 3 + 2]] * b.z;
+			if (p_cam->is_position_behind(hit)) {
+				continue;
+			}
+			const Vector2 point = p_cam->unproject_position(hit);
+			if (!point.is_finite() || point.distance_squared_to(at) < 4.f) {
+				continue;
+			}
+			p_overlay->draw_arc(point, 4.f * es, 0.f, (float)Math::TAU, 24, Color(0, 0, 0, 0.6f), 3.f * es, true);
+			p_overlay->draw_arc(point, 4.f * es, 0.f, (float)Math::TAU, 24, Color(1, 1, 1, 0.85f), es, true);
+		}
+	}
+	if (_tp_brush_tool() && show_cursor) {
 		const Vector2 at = tp_resizing ? tp_resize_at : mouse_pos;
 		const Color ring = tp_tool == 1 ? Color(1.0f, 0.55f, 0.55f, 0.9f) : tp_tool == 2 ? Color(0.6f, 0.85f, 1.0f, 0.9f) : Color(1, 1, 1, 0.9f);
 		p_overlay->draw_arc(at, tp_radius + 1.0f, 0.0f, (float)Math::TAU, 64, Color(0, 0, 0, 0.6f), 1.0f, true);
@@ -678,6 +704,25 @@ void HewnDock::build_tpaint_bar() {
 	tp_grid->set_pressed(true);
 	tp_grid->connect("pressed", callable_mp(this, &HewnDock::_on_tp_changed));
 	row1()->add_child(tp_grid);
+	HBoxContainer *sym = row1();
+	TextureRect *mirror = memnew(TextureRect);
+	mirror->set_texture(icon("symmetry"));
+	mirror->set_stretch_mode(TextureRect::STRETCH_KEEP_CENTERED);
+	mirror->set_tooltip_text(T("Mirror strokes across the local axes through the object origin"));
+	sym->add_child(mirror);
+	for (int axis = 0; axis < 3; ++axis) {
+		Button *b = memnew(Button);
+		const String letter = String::chr('X' + axis);
+		b->set_name("TPSymmetry" + letter);
+		b->set_text(letter);
+		b->set_toggle_mode(true);
+		b->set_flat(true);
+		b->set_focus_mode(Control::FOCUS_NONE);
+		b->set_tooltip_text(T("Symmetry " + letter));
+		b->connect("toggled", callable_mp(this, &HewnDock::_on_tp_changed).unbind(1));
+		sym->add_child(b);
+		tp_symmetry[axis] = b;
+	}
 	HBoxContainer *ob = row1();
 	VBoxContainer *ov = popup(ob, "Options", "", "TPOptions");
 	tp_occlude = check(ov, T("Only what is seen (not through the mesh)"), true);
@@ -1019,6 +1064,16 @@ void HewnDock::_tp_ball_angles(double) {
 void HewnDock::_tp_ball_reset() {
 	_tp_set_normal(Vector3(0, 0, 1));
 	_tp_ball_sync();
+}
+
+int HewnDock::tp_symmetry_axes() const {
+	int axes = 0;
+	for (int axis = 0; axis < 3; ++axis) {
+		if (tp_symmetry[axis] && tp_symmetry[axis]->is_pressed()) {
+			axes |= 1 << axis;
+		}
+	}
+	return axes;
 }
 
 void HewnDock::_on_tp_format(int index) {

@@ -490,7 +490,7 @@ void HewnEditorPlugin::exit_tpaint(bool p_reselect) {
 		}
 	}
 	tp_surf.clear();
-	tp_zbuf.clear();
+	tp_views.clear();
 	if (dock) {
 		dock->show_paint_bar(false);
 		dock->refresh();
@@ -960,28 +960,82 @@ bool HewnEditorPlugin::_tp_screen(const Vector4 &p_clip, Vector2 &r_px) const {
 	return true;
 }
 
-// This view: the clip coordinates of every vertex, the depth of the mesh by pixel (what the brush cannot reach).
-void HewnEditorPlugin::_tp_view(Camera3D *p_cam) {
-	tp_proj = p_cam->get_camera_projection() * Projection(p_cam->get_camera_transform().affine_inverse());
-	tp_vsize = p_cam->get_viewport() ? p_cam->get_viewport()->get_visible_rect().size : Vector2(1, 1);
-	tp_zcam = p_cam->get_global_transform();
-	tp_zw = MAX(1, (int)tp_vsize.x);
-	tp_zh = MAX(1, (int)tp_vsize.y);
-	for (HwPaintSurface &ps : tp_surf) {
-		ps.clip.resize(ps.pos.size());
-		for (size_t i = 0; i < ps.pos.size(); i++) {
-			ps.clip[i] = tp_proj.xform(Vector4(ps.pos[i].x, ps.pos[i].y, ps.pos[i].z, 1.0f));
+std::vector<Transform3D> HewnEditorPlugin::_tp_mirrors() const {
+	std::vector<Transform3D> result(1);
+	const int axes = dock->tp_symmetry_axes();
+	MeshInstance3D *mesh = tp_mesh();
+	if (!axes || !mesh) {
+		return result;
+	}
+	const Transform3D object = mesh->get_global_transform();
+	if (object.basis.determinant() == 0) {
+		return result;
+	}
+	const Transform3D inverse = object.affine_inverse();
+	for (int mask = 1; mask <= axes; ++mask) {
+		if ((mask & axes) == mask) {
+			const Vector3 signs(mask & 1 ? -1 : 1, mask & 2 ? -1 : 1, mask & 4 ? -1 : 1);
+			result.push_back(object * Transform3D().scaled(signs) * inverse);
 		}
 	}
-	tp_zbuf.assign((size_t)tp_zw * tp_zh, 1e30f);
+	return result;
+}
+
+// Capture the axes at press for the entire stroke.
+void HewnEditorPlugin::_tp_view(Camera3D *p_cam) {
+	tp_views.clear();
+	tp_vsize = p_cam->get_viewport() ? p_cam->get_viewport()->get_visible_rect().size : Vector2(1, 1);
+	tp_zw = MAX(1, (int)tp_vsize.x);
+	tp_zh = MAX(1, (int)tp_vsize.y);
+	for (const Transform3D &mirror : _tp_mirrors()) {
+		auto &view = tp_views.emplace_back();
+		view.mirror = mirror;
+		if (_tp_brush_tool()) {
+			_tp_project_view(p_cam, view);
+		}
+	}
+}
+
+// Reflect the camera rays in object space. Each side uses its own UVs and visibility.
+void HewnEditorPlugin::_tp_project_view(Camera3D *cam, TPPaintView &view) {
+	const Projection proj = cam->get_camera_projection() * Projection(cam->get_camera_transform().affine_inverse() * view.mirror);
+	view.eye = view.mirror.xform(cam->get_global_transform().origin);
+	view.ortho = cam->get_projection() == Camera3D::PROJECTION_ORTHOGONAL;
+	view.clip.resize(tp_surf.size());
+	int left = tp_zw, right = 0, top = tp_zh, bottom = 0;
+	for (size_t s = 0; s < tp_surf.size(); ++s) {
+		const auto &pos = tp_surf[s].pos;
+		auto &clip = view.clip[s];
+		clip.resize(pos.size());
+		for (size_t i = 0; i < pos.size(); i++) {
+			clip[i] = proj.xform(Vector4(pos[i].x, pos[i].y, pos[i].z, 1.0f));
+			Vector2 p;
+			if (_tp_screen(clip[i], p)) {
+				const int x = (int)CLAMP(p.x, 0.f, (float)tp_zw);
+				const int y = (int)CLAMP(p.y, 0.f, (float)tp_zh);
+				left = MIN(left, x);
+				top = MIN(top, y);
+				right = MAX(right, x + 1);
+				bottom = MAX(bottom, y + 1);
+			}
+		}
+	}
+	if (left >= right || top >= bottom || (dock->tp_occlude && !dock->tp_occlude->is_pressed())) {
+		return;
+	}
+	// Keep a depth buffer only over the projected mesh for each reflection.
+	view.bounds = Rect2i(left, top, right - left, bottom - top);
+	view.depth.assign((size_t)view.bounds.size.x * view.bounds.size.y, 1e30f);
 	// the depth: every triangle in front of the camera, by its pixels (1/w goes straight across the screen)
-	for (const HwPaintSurface &ps : tp_surf) {
+	for (size_t s = 0; s < tp_surf.size(); ++s) {
+		const auto &ps = tp_surf[s];
+		const auto &clip = view.clip[s];
 		for (size_t t = 0; t + 2 < ps.idx.size(); t += 3) {
 			Vector2 p[3];
 			float iw[3];
 			bool ok = true;
 			for (int k = 0; k < 3; k++) {
-				const Vector4 &c = ps.clip[ps.idx[t + k]];
+				const Vector4 &c = clip[ps.idx[t + k]];
 				ok = ok && _tp_screen(c, p[k]);
 				iw[k] = c.w > 1e-6f ? 1.0f / c.w : 0.0f;
 			}
@@ -992,8 +1046,8 @@ void HewnEditorPlugin::_tp_view(Camera3D *p_cam) {
 			if (std::fabs(area) < 1e-9f) {
 				continue;
 			}
-			const int x0 = MAX(0, (int)std::floor(MIN(p[0].x, MIN(p[1].x, p[2].x)))), x1 = MIN(tp_zw - 1, (int)std::ceil(MAX(p[0].x, MAX(p[1].x, p[2].x))));
-			const int y0 = MAX(0, (int)std::floor(MIN(p[0].y, MIN(p[1].y, p[2].y)))), y1 = MIN(tp_zh - 1, (int)std::ceil(MAX(p[0].y, MAX(p[1].y, p[2].y))));
+			const int x0 = MAX(left, (int)std::floor(MIN(p[0].x, MIN(p[1].x, p[2].x)))), x1 = MIN(right - 1, (int)std::ceil(MAX(p[0].x, MAX(p[1].x, p[2].x))));
+			const int y0 = MAX(top, (int)std::floor(MIN(p[0].y, MIN(p[1].y, p[2].y)))), y1 = MIN(bottom - 1, (int)std::ceil(MAX(p[0].y, MAX(p[1].y, p[2].y))));
 			if (x0 > x1 || y0 > y1 || (int64_t)(x1 - x0 + 1) * (y1 - y0 + 1) > (int64_t)tp_zw * tp_zh) {
 				continue;
 			}
@@ -1009,8 +1063,9 @@ void HewnEditorPlugin::_tp_view(Camera3D *p_cam) {
 					if (s <= 0.0f) {
 						continue;
 					}
-					float &z = tp_zbuf[(size_t)y * tp_zw + x];
-					z = MIN(z, 1.0f / s);
+					float &z = view.depth[(size_t)(y - top) * view.bounds.size.x + x - left];
+					const float depth = view.ortho ? l0 * clip[ps.idx[t]].z + l1 * clip[ps.idx[t + 1]].z + l2 * clip[ps.idx[t + 2]].z : 1.f / s;
+					z = MIN(z, depth);
 				}
 			}
 		}
@@ -1024,9 +1079,9 @@ int HewnEditorPlugin::_tp_surface_at(Camera3D *p_cam, const Vector2 &p_pos) cons
 }
 
 // The mesh's triangle under a point of the screen (the nearest), with the point's place in it.
-bool HewnEditorPlugin::_tp_hit(Camera3D *p_cam, const Vector2 &p_pos, int &r_surf, int &r_tri, Vector3 &r_bary) const {
-	const Vector3 origin = p_cam->project_ray_origin(p_pos);
-	const Vector3 dir = p_cam->project_ray_normal(p_pos);
+bool HewnEditorPlugin::_tp_hit(Camera3D *p_cam, const Vector2 &p_pos, int &r_surf, int &r_tri, Vector3 &r_bary, const Transform3D &mirror) const {
+	const Vector3 origin = mirror.xform(p_cam->project_ray_origin(p_pos));
+	const Vector3 dir = mirror.basis.xform(p_cam->project_ray_normal(p_pos)).normalized();
 	float best = 1e30f;
 	r_surf = r_tri = -1;
 	for (int si = 0; si < (int)tp_surf.size(); si++) {
@@ -1105,19 +1160,89 @@ static Vector3 normal_direction(HewnDock *d, const hw_normal::Frame &frame, Vect
 	return frame.project(pen ? tilt : motion, Math::sin(a), Math::cos(a));
 }
 
-Vector3 HewnEditorPlugin::_tp_pixel_direction(Camera3D *cam, int si, int tri, Vector2 motion) const {
+Vector3 HewnEditorPlugin::_tp_pixel_direction(Camera3D *cam, int si, int tri, Vector2 motion, const Transform3D &mirror) const {
 	if (tp_tool != 6) {
 		return Vector3();
 	}
 	const auto &s = tp_surf[si];
 	const int i = s.idx[tri * 3], j = s.idx[tri * 3 + 1], k = s.idx[tri * 3 + 2];
-	Vector2 p[] = { cam->unproject_position(s.pos[i]), cam->unproject_position(s.pos[j]), cam->unproject_position(s.pos[k]) };
+	Vector2 p[] = { cam->unproject_position(mirror.xform(s.pos[i])), cam->unproject_position(mirror.xform(s.pos[j])),
+		cam->unproject_position(mirror.xform(s.pos[k])) };
 	const hw_normal::Frame frame(p, s.uv[j] - s.uv[i], s.uv[k] - s.uv[i], s.pos[j] - s.pos[i], s.pos[k] - s.pos[i]);
 	return normal_direction(dock, frame, motion, tp_tilt);
 }
 
+static void blur_texel(const HwPaintTexture &tx, int X, int Y, float wgt, int channels, bool normalize_blur, uint8_t *out) {
+	const int W = tx.w, H = tx.h;
+	const uint8_t *dst = &tx.px[((size_t)Y * W + X) * 4];
+	// blur: toward the mean of the texels around (it goes on adding up)
+	float sum[4] = { 0, 0, 0, 0 };
+	for (int oy = -1; oy <= 1; oy++) {
+		for (int ox = -1; ox <= 1; ox++) {
+			const int xx = ((X + ox) % W + W) % W, yy = ((Y + oy) % H + H) % H;
+			const uint8_t *s = &tx.px[((size_t)yy * W + xx) * 4];
+			for (int k = 0; k < 4; k++) {
+				sum[k] += s[k];
+			}
+		}
+	}
+	const float a = wgt * 0.5f;
+	for (int k = 0; k < 4; k++) {
+		if (channels & (1 << k)) {
+			out[k] = (uint8_t)CLAMP((int)std::lround(dst[k] + (sum[k] / 9.0f - dst[k]) * a), 0, 255);
+		}
+	}
+	if (normalize_blur) {
+		hw_normal::write(out, hw_normal::decode(out));
+	}
+}
+
 // One dab of the brush at a point of the screen.
 void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir) {
+	const uint32_t seed = tp_seed;
+	for (const auto &view : tp_views) {
+		tp_seed = seed; // identical scatter, rotation and strength on all sides
+		_tp_dab_view(p_pos, p_pressure, p_dir, view);
+	}
+	if (tp_tool != 2 || tp_views.size() <= 1) {
+		return;
+	}
+	// A texel covered by multiple reflections is blurred once. Read all
+	// neighborhoods before writing so the mirrored halves stay symmetric.
+	struct Result {
+		uint8_t *dst;
+		uint8_t color[4];
+	};
+	std::vector<Result> results;
+	const int mask = _tp_write_mask();
+	const bool normalize = dock->tp_normalize->is_pressed();
+	for (auto &entry : tp_stroke) {
+		auto &tl = entry.second;
+		if (tl.w.empty()) {
+			continue;
+		}
+		auto &tx = tp_tex[tl.tex];
+		const int columns = (tx.w + TILE - 1) / TILE;
+		const int x0 = tl.tile % columns * TILE, y0 = tl.tile / columns * TILE;
+		const int width = MIN(TILE, tx.w - x0);
+		for (int i = 0; i < (int)tl.w.size(); ++i) {
+			if (tl.w[i] > 0) {
+				const int x = x0 + i % width, y = y0 + i / width;
+				auto &r = results.emplace_back();
+				r.dst = &tx.px[((size_t)y * tx.w + x) * 4];
+				memcpy(r.color, r.dst, 4);
+				blur_texel(tx, x, y, tl.w[i], mask, normalize, r.color);
+			}
+		}
+		tl.w.clear();
+		tx.dirty = tx.unsaved = true;
+	}
+	for (const auto &r : results) {
+		memcpy(r.dst, r.color, 4);
+	}
+}
+
+void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir, const TPPaintView &view) {
 	if (!dock) {
 		return;
 	}
@@ -1196,12 +1321,17 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 	const Color brush = d->tp_color ? d->tp_color->get_pick_color() : Color(0, 0, 0);
 	const float ca = std::cos(-angle), sa = std::sin(-angle);
 	const float reach = stamped ? radius * 1.4143f : radius; // (a turned square stamp: its corners)
-	const Vector3 eye = tp_zcam.origin;
+	const Vector3 eye = view.eye;
 	// the stencil: where a point of the screen is in its picture
 	const float st_sc = MAX(1e-4f, tp_stencil_scale);
 	const float st_c = std::cos(-tp_stencil_angle), st_s = std::sin(-tp_stencil_angle);
-	for (const HwPaintSurface &ps : tp_surf) {
-		if (ps.target < 0 || (tp_first_target >= 0 && ps.target != tp_first_target) || ps.clip.size() != ps.pos.size()) {
+	for (size_t surface = 0; surface < tp_surf.size(); ++surface) {
+		const auto &ps = tp_surf[surface];
+		if (surface >= view.clip.size()) {
+			break;
+		}
+		const auto &clip = view.clip[surface];
+		if (ps.target < 0 || (tp_first_target >= 0 && ps.target != tp_first_target) || clip.size() != ps.pos.size()) {
 			continue;
 		}
 		HwPaintTexture &tx = tp_tex[ps.target];
@@ -1213,7 +1343,7 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 		for (size_t t = 0; t + 2 < ps.idx.size(); t += 3) {
 			const int i0 = ps.idx[t], i1 = ps.idx[t + 1], i2 = ps.idx[t + 2];
 			Vector2 p[3];
-			if (!_tp_screen(ps.clip[i0], p[0]) || !_tp_screen(ps.clip[i1], p[1]) || !_tp_screen(ps.clip[i2], p[2])) {
+			if (!_tp_screen(clip[i0], p[0]) || !_tp_screen(clip[i1], p[1]) || !_tp_screen(clip[i2], p[2])) {
 				continue;
 			}
 			const Rect2 sb = Rect2(p[0], Vector2()).expand(p[1]).expand(p[2]);
@@ -1246,7 +1376,7 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 			if (std::fabs(sarea) < 1e-9f) {
 				continue;
 			}
-			const float iw[3] = { 1.0f / ps.clip[i0].w, 1.0f / ps.clip[i1].w, 1.0f / ps.clip[i2].w };
+			const float iw[3] = { 1.0f / clip[i0].w, 1.0f / clip[i1].w, 1.0f / clip[i2].w };
 			// UVs are in texels. The local area ratio also includes the
 			// perspective factor w^3 / (w0 w1 w2) at the sampled point.
 			const float texel_area = normal == HewnDock::TN_HEIGHT ? Math::abs(det / sarea * iw[0] * iw[1] * iw[2]) : 0.f;
@@ -1318,7 +1448,7 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 					if (b0 < -e0 || b1 < -e1 || b2 < -e2) {
 						continue;
 					}
-					const Vector4 c = ps.clip[i0] * b0 + ps.clip[i1] * b1 + ps.clip[i2] * b2;
+					const Vector4 c = clip[i0] * b0 + clip[i1] * b1 + clip[i2] * b2;
 					Vector2 sp2;
 					if (!_tp_screen(c, sp2)) {
 						continue;
@@ -1363,11 +1493,12 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 							col = Color(sc.r, sc.g, sc.b, 1.0f);
 						}
 					}
-					if (occlude) {
+					if (occlude && !view.depth.empty()) {
 						const int px = (int)sp2.x, py = (int)sp2.y;
-						if (px >= 0 && py >= 0 && px < tp_zw && py < tp_zh) {
-							const float z = tp_zbuf[(size_t)py * tp_zw + px];
-							if (c.w > z * 1.01f + 1e-3f) {
+						if (view.bounds.has_point(Vector2i(px, py))) {
+							const Vector2i qpx = Vector2i(px, py) - view.bounds.position;
+							const float z = view.depth[(size_t)qpx.y * view.bounds.size.x + qpx.x];
+							if (view.ortho ? c.z > z + 1e-5f : c.w > z * 1.01f + 1e-3f) {
 								continue; // (behind the mesh itself)
 							}
 						}
@@ -1381,26 +1512,14 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 					const size_t li = (size_t)(Y % TILE) * tw + (X % TILE);
 					uint8_t *dst = &tx.px[((size_t)Y * W + X) * 4];
 					if (tp_tool == 2) {
-						// blur: toward the mean of the texels around (it goes on adding up)
-						float sum[4] = { 0, 0, 0, 0 };
-						for (int oy = -1; oy <= 1; oy++) {
-							for (int ox = -1; ox <= 1; ox++) {
-								const int xx = ((X + ox) % W + W) % W, yy = ((Y + oy) % H + H) % H;
-								const uint8_t *s = &tx.px[((size_t)yy * W + xx) * 4];
-								for (int k = 0; k < 4; k++) {
-									sum[k] += s[k];
-								}
+						if (tp_views.size() > 1) {
+							if (tl.w.empty()) {
+								tl.w.resize(tl.before.size() / 4);
 							}
+							tl.w[li] = MAX(tl.w[li], wgt);
+							continue;
 						}
-						const float a = wgt * 0.5f;
-						for (int k = 0; k < 4; k++) {
-							if (channels & (1 << k)) {
-								dst[k] = (uint8_t)CLAMP((int)std::lround(dst[k] + (sum[k] / 9.0f - dst[k]) * a), 0, 255);
-							}
-						}
-						if (normalize_blur) {
-							hw_normal::write(dst, hw_normal::decode(dst));
-						}
+						blur_texel(tx, X, Y, wgt, channels, normalize_blur, dst);
 						tx.dirty = tx.unsaved = true;
 						continue;
 					}
@@ -1597,6 +1716,7 @@ void HewnEditorPlugin::_tp_stroke_end() {
 		_tp_dab(tp_last, 1.0f, Vector2()); // a click uses the view captured at press
 	}
 	tp_painting = false;
+	tp_views.clear();
 	if (tp_stroke.empty()) {
 		return;
 	}
@@ -1765,9 +1885,18 @@ static std::vector<char> fill_region(const HwPaintSurface &ps, HewnMesh3D *mesh,
 }
 
 void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
+	tp_stroke.clear();
+	for (const auto &view : tp_views) {
+		_tp_fill_view(p_cam, p_pos, view.mirror);
+	}
+	_tp_stroke_end();
+}
+
+void HewnEditorPlugin::_tp_fill_view(Camera3D *p_cam, const Vector2 &p_pos, const Transform3D &mirror) {
 	int si, tri;
 	Vector3 bary;
-	if (!_tp_hit(p_cam, p_pos, si, tri, bary) || tp_surf[si].target < 0) {
+	if (!_tp_hit(p_cam, p_pos, si, tri, bary, mirror) || tp_surf[si].target < 0 ||
+			(tp_first_target >= 0 && tp_surf[si].target != tp_first_target)) {
 		return;
 	}
 	const HwPaintSurface &ps = tp_surf[si];
@@ -1781,7 +1910,6 @@ void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 	const Color col = dock && dock->tp_color ? dock->tp_color->get_pick_color() : Color(0, 0, 0);
 	const float a = CLAMP(tp_strength, 0.0f, 1.0f);
 	const int W = tx.w, H = tx.h, tiles_x = (W + TILE - 1) / TILE;
-	tp_stroke.clear();
 	auto paint = [&](int X, int Y, float weight) {
 		TPTile &tl = _tp_tile(ps.target, (Y / TILE) * tiles_x + X / TILE);
 		const int tw = MIN(TILE, W - (X / TILE) * TILE);
@@ -1804,13 +1932,35 @@ void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 		// With alpha alone enabled, RGB cannot provide a flood boundary.
 		const int channels = (dock->tp_mask == 8 || dock->tp_include_alpha->is_pressed()) ? 4 : 3;
 		const int tolerance = (int)dock->tp_threshold->get_value();
-		const uint8_t *sample = &tx.px[seed * 4];
+		// Later reflected seeds must see the image before any of the fills.
+		std::vector<const uint8_t *> originals;
+		if (!tp_stroke.empty()) {
+			originals.resize(tiles_x * ((H + TILE - 1) / TILE));
+			for (const auto &entry : tp_stroke) {
+				if (entry.second.tex == ps.target) {
+					originals[entry.second.tile] = entry.second.before.data();
+				}
+			}
+		}
+		auto original = [&](int i) -> const uint8_t * {
+			if (!originals.empty()) {
+				const int x = i % W, y = i / W;
+				const uint8_t *tile = originals[y / TILE * tiles_x + x / TILE];
+				if (tile) {
+					const int tw = MIN(TILE, W - x / TILE * TILE);
+					return tile + 4 * (y % TILE * tw + x % TILE);
+				}
+			}
+			return &tx.px[i * 4];
+		};
+		const uint8_t *sample = original(seed);
 		// Build the mask before painting so every comparison uses the original image.
 		std::vector<uint8_t> mask(W * H);
 		for (int i = 0; i < W * H; ++i) {
 			mask[i] = 1;
+			const uint8_t *pixel = original(i);
 			for (int k = 0; k < channels; ++k) {
-				if ((dock->tp_mask & (1 << k)) && std::abs(tx.px[4 * i + k] - sample[k]) > tolerance) {
+				if ((dock->tp_mask & (1 << k)) && std::abs(pixel[k] - sample[k]) > tolerance) {
 					mask[i] = 0;
 					break;
 				}
@@ -1857,7 +2007,6 @@ void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 			}
 		}
 		tx.dirty = tx.unsaved = true;
-		_tp_stroke_end();
 		return;
 	}
 	const auto in = fill_region(ps, Object::cast_to<HewnMesh3D>(tp_mesh()), si, tri, mode);
@@ -1906,7 +2055,6 @@ void HewnEditorPlugin::_tp_fill(Camera3D *p_cam, const Vector2 &p_pos) {
 		}
 	}
 	tx.dirty = tx.unsaved = true;
-	_tp_stroke_end();
 }
 
 // The eyedropper: the picture's color under the mouse (p_second: into the second color).
@@ -1935,7 +2083,13 @@ void HewnEditorPlugin::_tp_anchor(Camera3D *cam, const Vector2 &at) {
 // A screen pixel can cover many texels. Join the endpoints of each visible UV segment
 // on the integer pixel grid, splitting at gaps and UV seams.
 void HewnEditorPlugin::_tp_pencil_segment(Camera3D *cam, const Vector2 &from, const Vector2 &to) {
-	const int steps = CLAMP((int)Math::ceil(from.distance_to(to)), 1, 32768);
+	for (const auto &view : tp_views) {
+		_tp_pencil_view(cam, from, to, view.mirror);
+	}
+}
+
+void HewnEditorPlugin::_tp_pencil_view(Camera3D *cam, const Vector2 &from, const Vector2 &to, const Transform3D &mirror) {
+	const int steps = CLAMP((int)Math::ceil(from.distance_to(to)), 0, 32768);
 	int prev = -1, prev_tri = -1;
 	Vector2 first, last;
 	auto flush = [&]() {
@@ -1947,7 +2101,7 @@ void HewnEditorPlugin::_tp_pencil_segment(Camera3D *cam, const Vector2 &from, co
 		if (tp_tool == 6 && dock->tp_normal_mode->get_selected() == HewnDock::TN_MOTION && from == to) {
 			return;
 		}
-		const Vector3 direction = _tp_pixel_direction(cam, prev, prev_tri, to - from);
+		const Vector3 direction = _tp_pixel_direction(cam, prev, prev_tri, to - from, mirror);
 		_tp_pencil_cell(prev, first, direction);
 		for (int j = 1; j <= n; ++j) {
 			_tp_pencil_cell(prev, first.lerp(last, (float)j / n).round(), direction);
@@ -1956,7 +2110,7 @@ void HewnEditorPlugin::_tp_pencil_segment(Camera3D *cam, const Vector2 &from, co
 	for (int i = 0; i <= steps; ++i) {
 		int si, tri;
 		Vector3 b;
-		if (!_tp_hit(cam, from.lerp(to, (float)i / steps), si, tri, b) || tp_surf[si].target < 0) {
+		if (!_tp_hit(cam, from.lerp(to, (float)i / MAX(steps, 1)), si, tri, b, mirror) || tp_surf[si].target < 0) {
 			flush();
 			prev = -1;
 			continue;
@@ -1993,19 +2147,7 @@ void HewnEditorPlugin::_tp_pencil_segment(Camera3D *cam, const Vector2 &from, co
 }
 
 void HewnEditorPlugin::_tp_pencil(Camera3D *p_cam, const Vector2 &p_at) {
-	if (tp_tool == 6 && dock->tp_normal_mode->get_selected() == HewnDock::TN_MOTION) {
-		return;
-	}
-	int si, tri;
-	Vector3 b;
-	if (!_tp_hit(p_cam, p_at, si, tri, b) || tp_surf[si].target < 0) {
-		return;
-	}
-	const auto &s = tp_surf[si];
-	const Vector2 cell = (s.uv[s.idx[tri * 3]] * b.x + s.uv[s.idx[tri * 3 + 1]] * b.y + s.uv[s.idx[tri * 3 + 2]] * b.z).floor();
-	if (cell.is_finite()) {
-		_tp_pencil_cell(si, cell, _tp_pixel_direction(p_cam, si, tri, Vector2()));
-	}
+	_tp_pencil_segment(p_cam, p_at, p_at);
 }
 
 void HewnEditorPlugin::_tp_pencil_cell(int si, const Vector2 &cell, const Vector3 &direction) {
