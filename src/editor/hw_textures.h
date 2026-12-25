@@ -81,6 +81,7 @@ class HewnTextureBrowser : public EditorDock {
 	LineEdit *new_name = nullptr;
 	ColorPickerButton *new_color = nullptr;
 	OptionButton *new_size = nullptr;
+	OptionButton *new_format = nullptr;
 	CheckBox *new_grid = nullptr;
 	bool refresh_queued = false;
 

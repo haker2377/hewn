@@ -3,6 +3,8 @@
 // stamp, the stencil) and its menu.
 #include "hw_editor.h"
 #include "hw_normal_brush.h"
+#include "hw_picture_file.h"
+#include <godot_cpp/classes/editor_settings.hpp>
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/texture_rect.hpp>
@@ -475,7 +477,7 @@ void HewnEditorPlugin::tp_menu(int p_id) {
 				}
 				done.push_back(ps.target);
 				HwPaintTexture &t = tp_tex[ps.target];
-				if (t.source_hash.is_empty() || (dock->tp_mask != 15 && t.path.get_extension().to_lower() != "png")) {
+				if (t.source_hash.is_empty() || !paint_in_place(t.path, dock->tp_mask)) {
 					continue;
 				}
 				const int tx = (t.w + 63) / 64, ty = (t.h + 63) / 64;
@@ -654,7 +656,7 @@ void HewnDock::build_tpaint_bar() {
 	Button *create = memnew(Button);
 	create->set_name("TPNew");
 	create->set_text(T("New"));
-	create->set_tooltip_text(T("Create a new PNG for the active layer"));
+	create->set_tooltip_text(T("Create a new texture for the active layer"));
 	create->connect("pressed", callable_mp(this, &HewnDock::_on_tp_menu).bind(5));
 	sb2->add_child(create);
 	tp_width = field(sb2, 1, 8192, 1, 1024, T("Width"), true);
@@ -662,6 +664,13 @@ void HewnDock::build_tpaint_bar() {
 	label(sb2, String::chr(0xD7));
 	tp_height = field(sb2, 1, 8192, 1, 1024, T("Height"), true);
 	tp_height->set_name("TPHeight");
+	tp_format = option(sb2, { "WebP", "PNG" }, "New textures use lossless compression");
+	tp_format->set_name("TPFormat");
+	const Ref<EditorSettings> settings = EditorInterface::get_singleton()->get_editor_settings();
+	if (settings.is_valid() && String(settings->get_project_metadata("hewn", "texture_format", ".webp")) == ".png") {
+		tp_format->select(1);
+	}
+	tp_format->connect("item_selected", callable_mp(this, &HewnDock::_on_tp_format));
 	tp_grid = memnew(Button);
 	tp_grid->set_name("TPGrid");
 	tp_grid->set_text(T("Pixel Grid"));
@@ -1010,6 +1019,14 @@ void HewnDock::_tp_ball_angles(double) {
 void HewnDock::_tp_ball_reset() {
 	_tp_set_normal(Vector3(0, 0, 1));
 	_tp_ball_sync();
+}
+
+void HewnDock::_on_tp_format(int index) {
+	tp_format->select(index);
+	const Ref<EditorSettings> settings = EditorInterface::get_singleton()->get_editor_settings();
+	if (settings.is_valid()) {
+		settings->set_project_metadata("hewn", "texture_format", picture_extension(index));
+	}
 }
 
 void HewnDock::_on_tp_changed() {

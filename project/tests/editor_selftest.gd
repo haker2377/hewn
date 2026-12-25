@@ -1389,7 +1389,7 @@ func _test_texture_fill(scene: Node) -> void:
 	width.set_value(32)
 	height.set_value(32)
 	base.find_child("TPNew", true, false).pressed.emit()
-	# Give the editor time to finish importing the new PNG before sending viewport clicks.
+	# Give the editor time to finish importing the new texture before sending viewport clicks.
 	await frames(35)
 	var expected := [136, 136, 256, 392, 1024]
 	for mode in expected.size():
@@ -1527,7 +1527,7 @@ func _test_shared_paint(scene: Node) -> void:
 		for x in 32:
 			if img.get_pixel(x, y) != Color.WHITE:
 				colors.append(img.get_pixel(x, y))
-	check(colors.size() == 2 and colors.has(Color.RED) and colors.has(Color.BLUE), "shared PNG keeps both materials' strokes")
+	check(colors.size() == 2 and colors.has(Color.RED) and colors.has(Color.BLUE), "shared texture keeps both materials' strokes")
 	var saved := FileAccess.get_sha256(path)
 	await undo(m)
 	await _tp_file(path, true)
@@ -1591,12 +1591,17 @@ func _test_paint_targets(scene: Node) -> void:
 				target.item_selected.emit(i)
 				return true
 		return false
+	var format_picker := base.find_child("TPFormat", true, false) as OptionButton
+	var previous_format := format_picker.selected
+	format_picker.select(0)
 	check(choose.call("normal_texture") and not choose.call("orm_texture"), "targets: standard maps")
 	create.pressed.emit()
 	await frames(6)
 	check(mat.normal_enabled and mat.normal_texture != null and mat.albedo_texture == null, "targets: normal only")
 	if mat.normal_texture:
 		var file := mat.normal_texture.resource_path
+		check(file.ends_with(".webp"), "targets: new WebP")
+		format_picker.select(1)
 		var initial := Image.load_from_file(ProjectSettings.globalize_path(file)).get_pixel(0, 0)
 		check(initial == Color8(128, 128, 255), "targets: neutral normal")
 		for c in ["R", "B", "A"]:
@@ -1605,7 +1610,7 @@ func _test_paint_targets(scene: Node) -> void:
 		menu.id_pressed.emit(1)
 		await _tp_file(file, false)
 		var changed := Image.load_from_file(ProjectSettings.globalize_path(file)).get_pixel(0, 0)
-		check(changed == Color8(128, 0, 255), "targets: fill only green")
+		check(changed == Color8(128, 0, 255) and mat.normal_texture.resource_path == file, "targets: masked WebP fill stays in place with PNG selected")
 		await undo(mesh)
 		await _tp_file(file, false)
 		check(Image.load_from_file(ProjectSettings.globalize_path(file)).get_pixel(0, 0) == initial, "targets: undo masked fill")
@@ -1718,10 +1723,13 @@ func _test_paint_targets(scene: Node) -> void:
 			preview.item_selected.emit(i)
 			await frames(2)
 		check(mesh.material_override == null and mesh.get_active_material(0) == mat, "targets: preview leaves material intact")
+	format_picker.select(1)
 	choose.call("ao_texture")
 	create.pressed.emit()
 	await frames(5)
 	check(mat.ao_texture != null and mat.ao_enabled and mesh.lightmap_uv2, "targets: auto AO UV2")
+	check(mat.ao_texture != null and mat.ao_texture.resource_path.ends_with(".png"), "targets: new PNG")
+	format_picker.select(0)
 	await key(KEY_TAB)
 	var sm := ShaderMaterial.new()
 	sm.shader = Shader.new()
@@ -1740,6 +1748,12 @@ func _test_paint_targets(scene: Node) -> void:
 	var mask := sm.get_shader_parameter("mask") as Texture2D
 	check(mask != null and sm.get_shader_parameter("first") == null, "targets: assign chosen shader sampler")
 	if mask:
+		color.color = Color8(33, 99, 201, 0)
+		menu.id_pressed.emit(1)
+		await _tp_file(mask.resource_path, false)
+		var transparent := Image.load_from_file(ProjectSettings.globalize_path(mask.resource_path))
+		check(transparent.get_pixel(0, 0) == color.color, "targets: WebP preserves RGB under zero alpha")
+		await undo(mesh)
 		var max_angle := base.find_child("TPNormalMax", true, false)
 		var radius := base.find_child("TPRadius", true, false)
 		var strength := base.find_child("TPStrength", true, false)
@@ -1771,6 +1785,7 @@ func _test_paint_targets(scene: Node) -> void:
 		await undo(mesh)
 		await undo(mesh)
 		check(sm.get_shader_parameter("mask") == null, "targets: undo shader assignment")
+	format_picker.select(previous_format)
 	await key(KEY_TAB)
 	width.set_value(size.x)
 	height.set_value(size.y)
@@ -2121,7 +2136,7 @@ func _r88(scene: Node) -> void:
 	var fresh := (m.materials[0] as BaseMaterial3D).albedo_texture
 	var fresh_path := fresh.resource_path if fresh else ""
 	var img := Image.load_from_file(ProjectSettings.globalize_path(fresh_path)) if fresh else null
-	check(img != null and img.get_size() == Vector2i(37, 23) and fresh_path != path and FileAccess.file_exists(path), "New immediately creates a separate 37 x 23 PNG")
+	check(img != null and img.get_size() == Vector2i(37, 23) and fresh_path != path and FileAccess.file_exists(path), "New immediately creates a separate 37 x 23 texture")
 	var paint: ColorPickerButton = base.find_child("TPColor", true, false)
 	var sample := Color8(17, 128, 237)
 	paint.color = sample

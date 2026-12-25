@@ -1356,7 +1356,7 @@ The Material tab: the texture moves across the faces (water, a conveyor).
 
 ![](images/texture_paint.png)
 
-Choose a texture. New or the first stroke creates a PNG next to the scene. For multiple materials, click one on the model. Tab exits.
+Choose a texture. New or the first stroke creates a lossless WebP or PNG next to the scene. Choose the format beside the size. For multiple materials, click one on the model. Tab exits.
 
 - UVs follow the material. For shaders choose a sampler and UV1 or UV2.
 - R G B A select the channels to paint. Ctrl+click isolates one or enables all.

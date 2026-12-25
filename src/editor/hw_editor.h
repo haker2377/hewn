@@ -1041,6 +1041,8 @@ public:
 	CheckBox *tp_contiguous = nullptr, *tp_include_alpha = nullptr, *tp_antialias = nullptr;
 	OptionButton *tp_into = nullptr;
 	OptionButton *tp_preview = nullptr;
+	OptionButton *tp_format = nullptr;
+	void _on_tp_format(int index);
 	Button *tp_channels[4] = {};
 	int tp_mask = 15;
 	enum NormalMode { TN_HEIGHT, TN_DIRECTION, TN_MOTION, TN_TILT, TN_STAMP };

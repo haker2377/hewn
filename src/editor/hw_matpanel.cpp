@@ -2,7 +2,7 @@
 #include <godot_cpp/classes/editor_inspector.hpp>
 #include <godot_cpp/classes/foldable_container.hpp>
 #include "hw_editor.h"
-#include "hw_generated_files.h"
+#include "hw_picture_file.h"
 #include "hw_editor_util.h"
 #include "hw_textures.h"
 
@@ -430,8 +430,8 @@ void HewnDock::_on_mat_flag(bool p_on, const String &p_which) {
 
 void HewnDock::_on_fix_bleed() {
 	Ref<Texture2D> tex = shown_material.is_valid() ? shown_material->get_texture(BaseMaterial3D::TEXTURE_ALBEDO) : Ref<Texture2D>();
-	if (tex.is_null() || tex->get_path().get_extension().to_lower() != "png") {
-		bleed_dialog->set_text(T("Only a PNG texture file can be fixed."));
+	if (tex.is_null() || !hw_editor::lossless_picture(tex->get_path())) {
+		bleed_dialog->set_text(T("Only PNG and WebP texture files can be fixed."));
 		bleed_dialog->get_ok_button()->set_disabled(true);
 	} else {
 		bleed_dialog->set_text(vformat(T("Fully transparent pixels of %s get a black color (the file is changed)."), tex->get_path().get_file()));
@@ -446,6 +446,10 @@ void HewnDock::_on_fix_bleed_confirmed() {
 		return;
 	}
 	const String path = tex->get_path();
+	if (!hw_editor::lossless_picture(path)) {
+		return;
+	}
+	const String hash = FileAccess::get_sha256(path);
 	Ref<Image> img = Image::load_from_file(ProjectSettings::get_singleton()->globalize_path(path));
 	if (img.is_null() || img->is_empty()) {
 		return;
@@ -462,7 +466,13 @@ void HewnDock::_on_fix_bleed_confirmed() {
 			}
 		}
 	}
-	if (n > 0 && img->save_png(ProjectSettings::get_singleton()->globalize_path(path)) == OK) {
+	if (n > 0) {
+		if (hash.is_empty() || !hw_editor::save_picture(img, path, hash)) {
+			if (plugin->texture_dock) {
+				plugin->texture_dock->set_status(vformat(T("Could not save %s"), path));
+			}
+			return;
+		}
 		if (EditorFileSystem *fs = EditorInterface::get_singleton()->get_resource_filesystem()) {
 			PackedStringArray files;
 			files.push_back(path);

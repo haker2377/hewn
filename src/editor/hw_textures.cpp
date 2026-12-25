@@ -4,7 +4,7 @@
 #include "hw_textures.h"
 
 #include "hw_editor.h"
-#include "hw_generated_files.h"
+#include "hw_picture_file.h"
 #include "hw_editor_util.h"
 
 #include <godot_cpp/core/class_db.hpp>
@@ -328,6 +328,12 @@ void HewnTextureBrowser::setup(HewnEditorPlugin *p_plugin) {
 	}
 	new_size->select(2);
 	row("Size", new_size);
+	new_format = memnew(OptionButton);
+	new_format->set_name("NewTextureFormat");
+	new_format->add_item("WebP");
+	new_format->add_item("PNG");
+	new_format->set_tooltip_text(T("New textures use lossless compression"));
+	row("Format", new_format);
 	new_grid = memnew(CheckBox);
 	new_grid->set_pressed(true);
 	new_grid->set_text("Grid lines");
@@ -1281,6 +1287,7 @@ void HewnTextureBrowser::_on_favorite(int p_id) {
 }
 
 void HewnTextureBrowser::_on_new_texture() {
+	new_format->select(plugin->dock->tp_format->get_selected());
 	new_dialog->popup_centered(Vector2i(320, 0));
 }
 
@@ -1308,11 +1315,13 @@ void HewnTextureBrowser::_on_new_confirmed() {
 			}
 		}
 	}
-	const String file = hw_editor::unused_path(join_path(dir, name + ".png"));
-	if (img->save_png(file) != OK) {
+	const int format = new_format->get_selected();
+	const String file = hw_editor::unused_path(join_path(dir, name + hw_editor::picture_extension(format)));
+	if (!hw_editor::save_picture(img, file)) {
 		set_status(vformat(T("Could not save %s"), file));
 		return;
 	}
+	plugin->dock->_on_tp_format(format);
 	if (EditorFileSystem *efs = EditorInterface::get_singleton()->get_resource_filesystem()) {
 		efs->scan(); // (imports it)
 	}

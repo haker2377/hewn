@@ -6,7 +6,7 @@
 #include "hw_editor.h"
 #include "hw_normal_brush.h"
 #include "hw_generated_files.h"
-#include "hw_checked_write.h"
+#include "hw_picture_file.h"
 #include "hw_paint_undo.h"
 #include "hw_textures.h"
 #include "hw_bvh.h"
@@ -146,20 +146,6 @@ bool triangle_surface(const Ref<Mesh> &p_mesh, int p_surface) {
 	return array_mesh.is_null() || array_mesh->surface_get_primitive_type(p_surface) == Mesh::PRIMITIVE_TRIANGLES;
 }
 
-// Only standalone files can be written back.
-bool writable_picture(const String &p_path) {
-	if (p_path.is_empty() || p_path.contains("::")) {
-		return false;
-	}
-	const String e = p_path.get_extension().to_lower();
-	return e == "png" || e == "jpg" || e == "jpeg" || e == "webp";
-}
-
-// Channel masks need lossless RGBA, including RGB under transparent pixels.
-bool paint_in_place(const String &path, int mask) {
-	return writable_picture(path) && (mask == 15 || path.get_extension().to_lower() == "png");
-}
-
 // A material changed in place: one in the scene, or a material file of its own (not one an imported model holds).
 bool editable_material(const Ref<Material> &p_mat) {
 	const String p = p_mat->get_path();
@@ -204,28 +190,17 @@ bool material_shared(const Ref<Material> &p_mat, Node *p_self) {
 }
 
 // A new picture's file: next to the scene, named after the node and what it holds.
-String new_picture_path(Node *p_node, const String &p_what) {
+String new_picture_path(Node *p_node, const String &p_what, int format) {
 	Node *root = EditorInterface::get_singleton()->get_edited_scene_root();
 	String dir = root && !root->get_scene_file_path().is_empty() ? root->get_scene_file_path().get_base_dir() : String("res://");
 	if (!dir.ends_with("/")) {
 		dir += "/";
 	}
 	const String base = String(p_node->get_name()).to_snake_case().validate_filename() + "_" + p_what;
-	return unused_path(dir + base + ".png");
+	return unused_path(dir + base + picture_extension(format));
 }
 
-// Leave the original intact until its replacement has been written and verified.
-bool save_picture(const Ref<Image> &img, const String &path, const String &expected = String(), String *new_hash = nullptr) {
-	const String ext = path.get_extension().to_lower();
-	const PackedByteArray bytes = (ext == "jpg" || ext == "jpeg") ? img->save_jpg_to_buffer(0.92f)
-			: ext == "webp" ? img->save_webp_to_buffer(false) : img->save_png_to_buffer();
-	if (bytes.is_empty()) {
-		return false;
-	}
-	return hw_editor::write_checked(path, bytes, expected, new_hash);
-}
-
-// Source pixels keep the exact PNG colors even when the imported texture uses lossy compression.
+// Source pixels keep the exact source colors even when the imported texture uses lossy compression.
 bool read_picture(HwPaintTexture &t) {
 	if (writable_picture(t.path) && FileAccess::file_exists(t.path)) {
 		const String path = ProjectSettings::get_singleton()->globalize_path(t.path);
@@ -730,7 +705,7 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 				if (prop == "detail_albedo") {
 					suffix = uvch == 1 ? "detail_uv2" : "detail";
 				}
-				const String path = new_picture_path(mi, suffix);
+				const String path = new_picture_path(mi, suffix, dock->tp_format->get_selected());
 				Ref<Texture2D> nt = new_picture(img, path);
 				if (nt.is_null()) {
 					toast(vformat(T("Texture Paint: could not write %s"), path), true);
