@@ -1637,6 +1637,48 @@ func _test_paint_symmetry(scene: Node) -> void:
 	check(Image.load_from_file(ProjectSettings.globalize_path(path)).get_data() == original, "symmetry: undo mirrored fill")
 	region.select(old_region)
 	region.item_selected.emit(old_region)
+	# A continuous ridge must have no alternating slope in the direction of travel.
+	m.global_basis = cam.global_basis
+	buttons[0].button_pressed = false
+	buttons[1].button_pressed = false
+	base.find_child("Tool42", true, false).pressed.emit()
+	normal.select(0)
+	normal.item_selected.emit(0)
+	var target := base.find_child("TPInto", true, false) as OptionButton
+	var old_target := target.selected
+	for idx in target.item_count:
+		if target.get_item_metadata(idx) == "normal_texture":
+			target.select(idx)
+			target.item_selected.emit(idx)
+	width.set_value(1024)
+	height.set_value(512)
+	radius.set_value(18)
+	base.find_child("TPNew", true, false).pressed.emit()
+	await frames(8)
+	var start := cam.unproject_position(m.to_global(Vector3(-0.65, 0, 0.2)))
+	finish = cam.unproject_position(m.to_global(Vector3(0.65, 0, 0.2)))
+	for straight in [false, true]:
+		if straight:
+			await button(start, MOUSE_BUTTON_LEFT, true, true)
+			await move(finish, false, MOUSE_BUTTON_MASK_LEFT)
+			await button(finish, MOUSE_BUTTON_LEFT, false, true)
+		else:
+			await drag(start, finish)
+		await _tp_file(mat.normal_texture.resource_path, false)
+		var ridge := Image.load_from_file(ProjectSettings.globalize_path(mat.normal_texture.resource_path))
+		var ripple := 0
+		var slope := 0
+		for x in range(165, 347):
+			ripple = maxi(ripple, absi(ridge.get_pixel(x, 256).r8 - 128))
+			ripple = maxi(ripple, absi(ridge.get_pixel(768, x).g8 - 128))
+		for y in 512:
+			slope = maxi(slope, absi(ridge.get_pixel(256, y).g8 - 128))
+		check(ripple <= 2 and slope > 40, "symmetry: continuous height, Alt %s, ripple %d, slope %d" % [straight, ripple, slope])
+		await undo(m)
+	normal.select(old_mode)
+	normal.item_selected.emit(old_mode)
+	target.select(old_target)
+	target.item_selected.emit(old_target)
 	for axis in 3:
 		buttons[axis].button_pressed = previous[axis]
 	color.color = old_color

@@ -1200,7 +1200,7 @@ static void blur_texel(const HwPaintTexture &tx, int X, int Y, float wgt, int ch
 // One dab of the brush at a point of the screen.
 void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir) {
 	const uint32_t seed = tp_seed;
-	for (const auto &view : tp_views) {
+	for (auto &view : tp_views) {
 		tp_seed = seed; // identical scatter, rotation and strength on all sides
 		_tp_dab_view(p_pos, p_pressure, p_dir, view);
 	}
@@ -1242,7 +1242,14 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 	}
 }
 
-void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir, const TPPaintView &view) {
+// Separate stamps and randomized tips intentionally leave individual marks.
+bool HewnEditorPlugin::_tp_continuous_height() const {
+	return tp_tool == 6 && dock && dock->tp_normal_mode->get_selected() == HewnDock::TN_HEIGHT &&
+			tp_stamp_w == 0 && dock->tp_scatter->get_value() == 0 && dock->tp_rand_size->get_value() == 0 &&
+			dock->tp_rand_strength->get_value() == 0 && dock->tp_spacing->get_value() <= 100;
+}
+
+void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, const Vector2 &p_dir, TPPaintView &view) {
 	if (!dock) {
 		return;
 	}
@@ -1321,6 +1328,25 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 	const Color brush = d->tp_color ? d->tp_color->get_pick_color() : Color(0, 0, 0);
 	const float ca = std::cos(-angle), sa = std::sin(-angle);
 	const float reach = stamped ? radius * 1.4143f : radius; // (a turned square stamp: its corners)
+	// Differentiate a continuous height field. Taking the maximum of isolated
+	// round dabs would leave a change of slope at every step along the stroke.
+	const bool continuous = _tp_continuous_height();
+	const bool sweep = continuous && view.height_radius > 0.f && !center.is_equal_approx(view.height_center);
+	const float start_radius = sweep ? view.height_radius : radius;
+	const float start_strength = sweep ? view.height_strength : strength;
+	auto local = [&](Vector2 v) {
+		return Vector2(v.x * ca - v.y * sa, (v.x * sa + v.y * ca) / flat);
+	};
+	const Vector2 segment = sweep ? local(center - view.height_center) : Vector2();
+	const float length_sq = segment.length_squared();
+	Rect2 box(center - Vector2(reach, reach), Vector2(reach, reach) * 2.f);
+	if (sweep) {
+		const Vector2 r(start_radius, start_radius);
+		box = box.merge(Rect2(view.height_center - r, r * 2.f));
+	}
+	view.height_center = center;
+	view.height_radius = continuous ? radius : 0.f;
+	view.height_strength = strength;
 	const Vector3 eye = view.eye;
 	// the stencil: where a point of the screen is in its picture
 	const float st_sc = MAX(1e-4f, tp_stencil_scale);
@@ -1347,7 +1373,7 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 				continue;
 			}
 			const Rect2 sb = Rect2(p[0], Vector2()).expand(p[1]).expand(p[2]);
-			if (sb.position.x > center.x + reach || sb.position.y > center.y + reach || sb.get_end().x < center.x - reach || sb.get_end().y < center.y - reach) {
+			if (!sb.intersects(box, true)) {
 				continue;
 			}
 			if (!backfaces) {
@@ -1381,7 +1407,6 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 			// perspective factor w^3 / (w0 w1 w2) at the sampled point.
 			const float texel_area = normal == HewnDock::TN_HEIGHT ? Math::abs(det / sarea * iw[0] * iw[1] * iw[2]) : 0.f;
 			std::vector<Vector2> poly = { p[0], p[1], p[2] };
-			const Rect2 box(center - Vector2(reach, reach), Vector2(reach, reach) * 2.0f);
 			for (int side = 0; side < 4 && !poly.empty(); side++) {
 				std::vector<Vector2> out;
 				auto inside = [&](const Vector2 &q) {
@@ -1454,12 +1479,18 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 						continue;
 					}
 					const Vector2 l = sp2 - center;
-					if (std::fabs(l.x) > reach || std::fabs(l.y) > reach) {
+					if (!sweep && (std::fabs(l.x) > reach || std::fabs(l.y) > reach)) {
 						continue;
 					}
-					// the brush there
-					const Vector2 lr(l.x * ca - l.y * sa, l.x * sa + l.y * ca); // (in the stamp's own axes)
-					const Vector2 ls(lr.x, lr.y / flat);
+					Vector2 ls = local(l);
+					float tip_radius = radius, tip_strength = strength;
+					if (sweep && length_sq > 1e-10f) {
+						// Project in the pen's flattened frame and interpolate pressure.
+						const float t = CLAMP(-ls.dot(segment) / length_sq, 0.f, 1.f);
+						ls += segment * t;
+						tip_radius += (start_radius - radius) * t;
+						tip_strength += (start_strength - strength) * t;
+					}
 					float mask;
 					Color col = brush;
 					if (stamped) {
@@ -1475,7 +1506,7 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 							mask = tp_stamp_alpha ? sc.a : 1.0f - (sc.r * 0.3f + sc.g * 0.59f + sc.b * 0.11f) * sc.a - (1.0f - sc.a);
 						}
 					} else {
-						const float dd = ls.length() / radius;
+						const float dd = ls.length() / tip_radius;
 						mask = falloff_of(ftype, fcurve, dd);
 					}
 					if (mask <= 0.0f) {
@@ -1503,7 +1534,7 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 							}
 						}
 					}
-					const float wgt = CLAMP(mask * strength, 0.0f, 1.0f);
+					const float wgt = CLAMP(mask * tip_strength, 0.0f, 1.0f);
 					// the texel (the picture repeats: wrapped)
 					const int X = ((x % W) + W) % W, Y = ((y % H) + H) % H;
 					const int tile = (Y / TILE) * tiles_x + X / TILE;
@@ -1534,7 +1565,7 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 						if (tl.height.empty()) {
 							tl.height.resize(tl.w.size());
 						}
-						tl.height[li] = { radius * Math::sqrt(texel_area * c.w * c.w * c.w), strength };
+						tl.height[li] = { tip_radius * Math::sqrt(texel_area * c.w * c.w * c.w), tip_strength };
 						auto &rect = changed[{ ps.target, tile }];
 						const Rect2i pixel(X, Y, 1, 1);
 						rect = rect.has_area() ? rect.merge(pixel) : pixel;
@@ -1669,6 +1700,22 @@ void HewnEditorPlugin::_tp_stroke_to(const Vector2 &p_pos, float p_pressure) {
 	}
 	const Vector2 dir = d / len;
 	tp_dir = dir;
+	if (tp_tool == 6) {
+		_tp_load_stamp();
+		if (_tp_continuous_height()) {
+			// Include both endpoints of Alt lines. Bound the work rectangle on long diagonals.
+			if (tp_left == 0.f) {
+				_tp_dab(tp_last, p_pressure, dir);
+			}
+			const int parts = CLAMP((int)Math::ceil(len / MAX(32.f, tp_radius)), 1, 32768);
+			for (int i = 1; i <= parts; ++i) {
+				_tp_dab(tp_last.lerp(p_pos, (float)i / parts), p_pressure, dir);
+			}
+			tp_last = p_pos;
+			tp_left = step;
+			return;
+		}
+	}
 	Vector2 at = tp_last;
 	float left = tp_left;
 	while (len >= left) {

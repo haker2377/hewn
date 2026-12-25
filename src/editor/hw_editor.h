@@ -3200,6 +3200,8 @@ public:
 		std::vector<float> depth;
 		Rect2i bounds;
 		bool ortho = false;
+		Vector2 height_center;
+		float height_radius = 0.f, height_strength = 0.f;
 	};
 	std::vector<TPPaintView> tp_views;
 	int tp_zw = 0, tp_zh = 0;
@@ -3253,7 +3255,8 @@ public:
 	std::vector<Transform3D> _tp_mirrors() const;
 	void _tp_view(Camera3D *p_cam);
 	void _tp_project_view(Camera3D *cam, TPPaintView &view);
-	void _tp_dab_view(const Vector2 &pos, float pressure, const Vector2 &dir, const TPPaintView &view);
+	bool _tp_continuous_height() const;
+	void _tp_dab_view(const Vector2 &pos, float pressure, const Vector2 &dir, TPPaintView &view);
 	void _tp_fill_view(Camera3D *cam, const Vector2 &pos, const Transform3D &mirror);
 	void _tp_pencil_view(Camera3D *cam, const Vector2 &from, const Vector2 &to, const Transform3D &mirror);
 	bool _tp_screen(const Vector4 &p_clip, Vector2 &r_px) const;
