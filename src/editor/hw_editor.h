@@ -532,27 +532,23 @@ class HewnDock : public EditorDock {
 	void _on_tiling(bool p_on, int p_bit);
 	void _tiling_apply(const Ref<ShaderMaterial> &p_sm, const Ref<BaseMaterial3D> &p_src, int p_flags);
 	void _swap_material(const Ref<Material> &p_from, const Ref<Material> &p_to, EditorUndoRedoManager *p_ur);
-	EditorSpinSlider *mat_rough = nullptr;
-	EditorSpinSlider *mat_metal = nullptr;
-	EditorSpinSlider *mat_emit = nullptr;
-	EditorSpinSlider *mat_spec = nullptr;
-	ColorPickerButton *mat_emit_color = nullptr;
+	class EditorInspector *mat_inspector = nullptr;
+	Button *mat_unique = nullptr;
+	void _on_material_selected(const Ref<Resource> &resource, bool inspect);
+	void _on_material_unique();
+	void _on_material_edited(const String &property);
+	void _sync_mat_inspector();
 	ConfirmationDialog *bleed_dialog = nullptr;
 	SpinBox *box_scale = nullptr;
 	CheckBox *uv_lock_button = nullptr;
 	Button *uv_lock_tool = nullptr; // (the same in the toolbar)
-	Button *default_closest = nullptr;
-	Button *default_linear = nullptr;
 	Ref<BaseMaterial3D> shown_material;
 	Ref<Material> shown_any; // (also a shader material)
-	Button *mat_edit = nullptr;
+	bool mat_expanded = false;
 	HBoxContainer *mapping_row = nullptr;
 	Label *mapping_label = nullptr;
 	bool mat_syncing = false;
-	void _on_mat_edit();
 	void _on_repair_mapping();
-	void _on_fix_mapping();
-	void _on_edit_default();
 	void _build_texture_section(VBoxContainer *p_parent);
 	void _refresh_texture_section();
 	Ref<BaseMaterial3D> _selected_material(bool &r_mixed, Ref<Material> &r_any) const;
@@ -561,15 +557,12 @@ class HewnDock : public EditorDock {
 	void _restore_modes(int p_mode, int p_mask); // (undo / redo of an operation that changed the element modes)
 	void _on_mat_filter(bool p_nearest);
 	void _on_mat_flag(bool p_on, const String &p_which);
-	void _on_mat_value(double p_value, const String &p_prop);
-	void _on_mat_emit_color(const Color &p_color);
 	void _on_fix_bleed();
 	void _on_fix_bleed_confirmed();
 	void _on_box_project();
 	void _on_uv_box_project(); // (the UV tab's own Box Projection and scale)
 	SpinBox *uv_box_scale = nullptr;
 	void _on_uv_lock(bool p_on);
-	void _on_default_filter(bool p_nearest);
 
 	// UV params
 	Button *uv_scale_link = nullptr;

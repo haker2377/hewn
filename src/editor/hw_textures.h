@@ -59,6 +59,17 @@ class HewnTextureBrowser : public EditorDock {
 	LineEdit *search = nullptr;
 	HSlider *thumb_size = nullptr;
 	CheckBox *nearest = nullptr;
+	CheckBox *auto_alpha = nullptr;
+	AcceptDialog *creation = nullptr;
+	class EditorResourcePicker *template_picker = nullptr;
+	Button *folder_button = nullptr;
+	String template_path;
+	void _creation_open();
+	void _template_changed(const Ref<Resource> &resource);
+	void _template_selected(const Ref<Resource> &resource, bool inspect);
+	void _auto_alpha_changed(bool enabled);
+	void _repair_mappings();
+	void _creation_refresh();
 	CheckBox *subfolders = nullptr; // the images of all subfolders at once
 	Button *current_button = nullptr; // the texture new shapes get ("x": none)
 	void _on_clear_current();
@@ -171,9 +182,8 @@ public:
 	void map_material(const Ref<Material> &p_material, const String &p_image); // (saved)
 	// The template of new materials (all their settings but the texture), made on first use.
 	String default_material_path() const;
-	Ref<Material> default_material(bool p_create);
+	Ref<Material> default_material() const;
 	bool get_default_nearest() const;
-	void set_default_nearest(bool p_on); // the filtering of new materials
 	void setup(HewnEditorPlugin *p_plugin);
 	String get_dir() const { return dir; }
 	void open_dir(const String &p_dir) { _navigate(p_dir, true); }

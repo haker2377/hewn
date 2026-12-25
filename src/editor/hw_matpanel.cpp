@@ -1,6 +1,6 @@
-// The Material tab's texture panel:
-// the texture of the selected faces with the settings of its material, changed right there (undoable,
-// saved with the material file), the UV shortcuts and the settings new materials get.
+// Selected material, its inspector and the texture tools.
+#include <godot_cpp/classes/editor_inspector.hpp>
+#include <godot_cpp/classes/foldable_container.hpp>
 #include "hw_editor.h"
 #include "hw_generated_files.h"
 #include "hw_editor_util.h"
@@ -36,23 +36,14 @@ using hw_editor::T;
 
 namespace {
 
-Label *section(Container *p_parent, const String &p_text) {
-	Label *l = memnew(Label);
-	l->set_text(p_text);
-	l->add_theme_color_override("font_color", Color(0.7f, 0.8f, 1.0f));
-	p_parent->add_child(l);
-	return l;
-}
-
-EditorSpinSlider *slider(Container *p_parent, const String &p_label, double p_max) {
-	EditorSpinSlider *s = memnew(EditorSpinSlider);
-	s->set_label(p_label);
-	s->set_min(0.0);
-	s->set_max(p_max);
-	s->set_step(0.01);
-	s->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	p_parent->add_child(s);
-	return s;
+VBoxContainer *fold(Container *parent, const char *title) {
+	auto *box = memnew(FoldableContainer);
+	box->set_title(T(title));
+	box->set_folded(true);
+	parent->add_child(box);
+	auto *body = memnew(VBoxContainer);
+	box->add_child(body);
+	return body;
 }
 
 } // namespace
@@ -74,17 +65,31 @@ void HewnDock::_restore_modes(int p_mode, int p_mask) {
 }
 
 void HewnDock::_build_texture_section(VBoxContainer *v) {
-	section(v, "Texture");
+	material_picker = memnew(EditorResourcePicker);
+	material_picker->set_name("SelectionMaterialPicker");
+	material_picker->set_base_type("Material");
+	material_picker->set_toggle_mode(true);
+	material_picker->set_tooltip_text("Drag a material here (or pick / create one): it goes onto the selected faces, or the whole selected objects");
+	material_picker->connect("resource_changed", callable_mp(this, &HewnDock::_on_material_picked));
+	material_picker->connect("resource_selected", callable_mp(this, &HewnDock::_on_material_selected));
+	v->add_child(material_picker);
+	mat_inspector = EditorInspector::create_default_inspector();
+	mat_inspector->set_name("MaterialProperties");
+	mat_inspector->set_vertical_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
+	mat_inspector->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
+	mat_inspector->connect("property_edited", callable_mp(this, &HewnDock::_on_material_edited));
+	mat_inspector->hide();
+	v->add_child(mat_inspector);
 	tex_title = memnew(Label);
 	tex_title->set_clip_text(true);
 	tex_title->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	tex_title->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
 	v->add_child(tex_title);
-	mat_edit = memnew(Button);
-	mat_edit->set_text("Edit in Inspector");
-	mat_edit->set_tooltip_text("All the settings of this material in Godot's Inspector (any material: also shader and visual shader ones)");
-	mat_edit->connect("pressed", callable_mp(this, &HewnDock::_on_mat_edit));
-	v->add_child(mat_edit);
+	mat_unique = memnew(Button);
+	mat_unique->set_name("UniqueSelectionMaterial");
+	mat_unique->set_text("Make Unique for Selection");
+	mat_unique->connect("pressed", callable_mp(this, &HewnDock::_on_material_unique));
+	v->add_child(mat_unique);
 	// a material whose texture is not the image it is mapped to (or not mapped at all)
 	mapping_row = memnew(HBoxContainer);
 	mapping_label = memnew(Label);
@@ -138,12 +143,9 @@ void HewnDock::_build_texture_section(VBoxContainer *v) {
 	tex_vcolor->connect("toggled", callable_mp(this, &HewnDock::_on_mat_flag).bind(String("vertex_color")));
 	mat_props->add_child(tex_vcolor);
 	{
-		Label *tl = memnew(Label);
-		tl->set_text("Hide the Repeats");
-		tl->set_tooltip_text("A material of its own made from this one (a shader, its settings in the Inspector), the texture drawn so its repeats do not line up; this panel keeps editing the source material");
-		mat_props->add_child(tl);
+		VBoxContainer *repeats = fold(mat_props, "Hide the Repeats");
 		HFlowContainer *tf = memnew(HFlowContainer);
-		mat_props->add_child(tf);
+		repeats->add_child(tf);
 		auto tcheck = [&](const char *p_text, const char *p_tip, int p_bit) {
 			CheckBox *c = memnew(CheckBox);
 			c->set_text(p_text);
@@ -156,78 +158,17 @@ void HewnDock::_build_texture_section(VBoxContainer *v) {
 		tile_rot = tcheck("Random Turn", "The hexagons also turned at random (for textures with no direction: ground, stone, grass)", 2);
 		tile_macro = tcheck("Color Variation", "A big soft noise darkens and lightens the surface (its size and strength in the Inspector)", 4);
 	}
-	mat_rough = slider(mat_props, T("Roughness"), 1.0);
-	mat_rough->connect("value_changed", callable_mp(this, &HewnDock::_on_mat_value).bind(String("roughness")));
-	mat_metal = slider(mat_props, T("Metallic"), 1.0);
-	mat_metal->connect("value_changed", callable_mp(this, &HewnDock::_on_mat_value).bind(String("metallic")));
-	// the rest folded
-	Button *more = memnew(Button);
-	more->set_text("More");
-	more->set_flat(true);
-	more->set_toggle_mode(true);
-	more->set_text_alignment(HORIZONTAL_ALIGNMENT_LEFT);
-	mat_props->add_child(more);
-	VBoxContainer *mv = memnew(VBoxContainer);
-	mv->hide();
-	mat_props->add_child(mv);
-	more->connect("toggled", callable_mp((CanvasItem *)mv, &CanvasItem::set_visible));
-	mat_emit = slider(mv, T("Emission"), 16.0);
-	mat_emit->set_tooltip_text("Glow strength (0: none)");
-	mat_emit->connect("value_changed", callable_mp(this, &HewnDock::_on_mat_value).bind(String("emission_energy_multiplier")));
-	HBoxContainer *eh = memnew(HBoxContainer);
-	Label *el = memnew(Label);
-	el->set_text("Emission Color");
-	el->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	eh->add_child(el);
-	mat_emit_color = memnew(ColorPickerButton);
-	mat_emit_color->set_custom_minimum_size(Vector2(60, 0));
-	mat_emit_color->connect("color_changed", callable_mp(this, &HewnDock::_on_mat_emit_color));
-	eh->add_child(mat_emit_color);
-	mv->add_child(eh);
-	mat_spec = slider(mv, T("Specular"), 1.0);
-	mat_spec->connect("value_changed", callable_mp(this, &HewnDock::_on_mat_value).bind(String("metallic_specular")));
+	VBoxContainer *tools = fold(mat_props, "Tools");
 	Button *bleed = memnew(Button);
 	bleed->set_text("Fix Alpha Bleed...");
 	bleed->set_tooltip_text("The color of fully transparent pixels becomes black in the image file, so no light or dark seam shows around cut-out edges when the texture is filtered or shrunk");
 	bleed->connect("pressed", callable_mp(this, &HewnDock::_on_fix_bleed));
-	mat_props->add_child(bleed);
+	tools->add_child(bleed);
 	bleed_dialog = memnew(ConfirmationDialog);
 	bleed_dialog->set_title(T("Fix Alpha Bleed"));
 	bleed_dialog->connect("confirmed", callable_mp(this, &HewnDock::_on_fix_bleed_confirmed));
 	add_child(bleed_dialog);
 
-
-	// what new materials get (the texture browser's materials)
-	section(v, "Default Material Settings");
-	HBoxContainer *dh = memnew(HBoxContainer);
-	v->add_child(dh);
-	Ref<ButtonGroup> dg;
-	dg.instantiate();
-	default_closest = memnew(Button);
-	default_closest->set_text("Closest");
-	default_linear = memnew(Button);
-	default_linear->set_text("Linear");
-	for (Button *b : { default_closest, default_linear }) {
-		b->set_toggle_mode(true);
-		b->set_button_group(dg);
-		b->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-		b->set_tooltip_text("The filtering of materials made for textures from now on");
-		dh->add_child(b);
-	}
-	default_closest->connect("pressed", callable_mp(this, &HewnDock::_on_default_filter).bind(true));
-	default_linear->connect("pressed", callable_mp(this, &HewnDock::_on_default_filter).bind(false));
-	HFlowContainer *df = memnew(HFlowContainer);
-	v->add_child(df);
-	Button *ed = memnew(Button);
-	ed->set_text("Edit Default Material");
-	ed->set_tooltip_text("The material new ones are copied from (everything but the texture and the filtering): opens it in the Inspector, made on first use in the materials folder");
-	ed->connect("pressed", callable_mp(this, &HewnDock::_on_edit_default));
-	df->add_child(ed);
-	Button *fm = memnew(Button);
-	fm->set_text("Fix Material Mapping");
-	fm->set_tooltip_text("Materials of the project made by hand, by a script or as shader materials get mapped to the image they show, so clicking that image uses them instead of making a new material");
-	fm->connect("pressed", callable_mp(this, &HewnDock::_on_fix_mapping));
-	df->add_child(fm);
 	// UV lock: off whenever the editor starts
 	plugin->uv_lock = false;
 	if (uv_lock_button) {
@@ -244,7 +185,13 @@ Ref<BaseMaterial3D> HewnDock::_selected_material(bool &r_mixed, Ref<Material> &r
 	std::vector<std::pair<HewnMesh3D *, std::vector<int>>> sets;
 	HewnMesh3D *edited = plugin->get_edited();
 	if (edited && plugin->mode != HewnEditorPlugin::MODE_OBJECT) {
-		sets.push_back({ edited, edited->selection.faces });
+		auto faces = plugin->mode == HewnEditorPlugin::MODE_FACE ? edited->selection.faces :
+				hewn::sel::faces_from_verts(edited->get_data(), plugin->_selected_verts(), true);
+		if (faces.empty()) {
+			r_any.unref();
+			return {};
+		}
+		sets.push_back({ edited, faces });
 	} else {
 		const TypedArray<Node> sel = EditorInterface::get_singleton()->get_selection()->get_top_selected_nodes();
 		for (int64_t i = 0; i < sel.size(); i++) {
@@ -281,6 +228,9 @@ Ref<BaseMaterial3D> HewnDock::_selected_material(bool &r_mixed, Ref<Material> &r
 			}
 		}
 	}
+	if (found.is_valid() && found == HewnMesh3D::get_default_material()) {
+		found.unref();
+	}
 	r_any = found;
 	return found;
 }
@@ -302,9 +252,15 @@ void HewnDock::_refresh_texture_section() {
 	if (tex.is_null() && !shown_tex.is_empty()) {
 		tex = ResourceLoader::get_singleton()->load(shown_tex); // (a shader material: its texture parameter)
 	}
-	mat_edit->set_visible(any.is_valid());
+	mat_syncing = true;
+	if (material_picker->get_edited_resource() != any) {
+		material_picker->set_edited_resource(any);
+	}
+	mat_unique->set_visible(any.is_valid());
+	_sync_mat_inspector();
+	mat_syncing = false;
 	const String mapped = any.is_valid() && any->has_meta("hw_image") ? String(any->get_meta("hw_image")) : String();
-	mapping_row->set_visible(any.is_valid() && !shown_tex.is_empty() && mapped != shown_tex && !any->get_path().contains("::") && !any->has_meta("hw_blend_material"));
+	mapping_row->set_visible(any.is_valid() && !shown_tex.is_empty() && mapped != shown_tex && any->get_path().begins_with("res://") && !any->get_path().contains("::") && !any->has_meta("hw_blend_material"));
 	mapping_label->set_text(mapped.is_empty() ? T("Not mapped to its image") : vformat(T("Mapped to %s, shows another image"), mapped.get_file()));
 	tex_preview->set_texture(tex);
 	tex_preview->set_visible(tex.is_valid());
@@ -335,21 +291,11 @@ void HewnDock::_refresh_texture_section() {
 	filter_linear->set_pressed_no_signal(!nearest);
 	tex_alpha->set_pressed_no_signal(shown_material->get_transparency() != BaseMaterial3D::TRANSPARENCY_DISABLED);
 	tex_vcolor->set_pressed_no_signal(shown_material->get_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR));
-	mat_rough->set_value_no_signal(shown_material->get_roughness());
-	mat_metal->set_value_no_signal(shown_material->get_metallic());
-	mat_emit->set_value_no_signal(shown_material->get_feature(BaseMaterial3D::FEATURE_EMISSION) ? shown_material->get_emission_energy_multiplier() : 0.0);
-	mat_emit_color->set_pick_color(shown_material->get_emission());
-	mat_spec->set_value_no_signal(shown_material->get_specular());
 	const int tflags = tiling_variation.is_valid() ? hw_tiling_flags(tiling_variation) : 0;
 	tile_hex->set_pressed_no_signal(tflags & 1);
 	tile_rot->set_pressed_no_signal(tflags & 2);
 	tile_macro->set_pressed_no_signal(tflags & 4);
 	mat_syncing = false;
-	if (plugin->texture_dock) {
-		const bool dn = plugin->texture_dock->get_default_nearest();
-		default_closest->set_pressed_no_signal(dn);
-		default_linear->set_pressed_no_signal(!dn);
-	}
 }
 
 // A material file is saved at once (it is shared by every face with its texture); one inside a scene
@@ -482,21 +428,6 @@ void HewnDock::_on_mat_flag(bool p_on, const String &p_which) {
 	_set_material_props(p_which.capitalize(), d);
 }
 
-void HewnDock::_on_mat_value(double p_value, const String &p_prop) {
-	Dictionary d;
-	if (p_prop == "emission_energy_multiplier") {
-		d["emission_enabled"] = p_value > 0.0;
-	}
-	d[p_prop] = p_value;
-	_set_material_props(p_prop.capitalize(), d);
-}
-
-void HewnDock::_on_mat_emit_color(const Color &p_color) {
-	Dictionary d;
-	d["emission"] = p_color;
-	_set_material_props("Emission Color", d);
-}
-
 void HewnDock::_on_fix_bleed() {
 	Ref<Texture2D> tex = shown_material.is_valid() ? shown_material->get_texture(BaseMaterial3D::TEXTURE_ALBEDO) : Ref<Texture2D>();
 	if (tex.is_null() || tex->get_path().get_extension().to_lower() != "png") {
@@ -543,9 +474,71 @@ void HewnDock::_on_fix_bleed_confirmed() {
 	}
 }
 
-void HewnDock::_on_mat_edit() {
-	if (shown_any.is_valid()) {
-		hw_editor::edit_in_inspector(shown_any);
+void HewnDock::_sync_mat_inspector() {
+	const bool show = mat_expanded && shown_any.is_valid();
+	Material *target = show ? shown_any.ptr() : nullptr;
+	if (mat_inspector->get_edited_object() != target) {
+		mat_inspector->edit(target);
+	}
+	mat_inspector->set_visible(show);
+	material_picker->set_toggle_pressed(show);
+}
+
+void HewnDock::_on_material_selected(const Ref<Resource> &resource, bool inspect) {
+	if (inspect) {
+		hw_editor::edit_in_inspector(resource);
+	} else {
+		mat_expanded = !mat_inspector->is_visible();
+		_sync_mat_inspector();
+	}
+}
+
+void HewnDock::_on_material_edited(const String &) {
+	if (!mat_syncing && shown_any.is_valid() && mat_inspector->get_edited_object() == shown_any.ptr()) {
+		_save_material(shown_any);
+		_refresh_texture_section();
+	}
+}
+
+void HewnDock::_on_material_unique() {
+	if (shown_any.is_null()) {
+		return;
+	}
+	Ref<Material> copy = shown_any->duplicate();
+	if (copy.is_null()) {
+		return;
+	}
+	if (tiling_variation.is_valid()) {
+		Ref<BaseMaterial3D> source = shown_material->duplicate();
+		source->remove_meta("hw_image");
+		copy->set_meta("hewn_tiling_source", source);
+	}
+	copy->remove_meta("hw_image");
+	if (plugin->mode != HewnEditorPlugin::MODE_OBJECT) {
+		plugin->apply_material_to_selection(copy);
+		return;
+	}
+	// Explicit faces keep a primitive's UV offsets and avoid assigning unrelated curves.
+	std::vector<HewnMesh3D *> targets;
+	std::vector<PackedInt32Array> faces;
+	const TypedArray<Node> selected = EditorInterface::get_singleton()->get_selection()->get_top_selected_nodes();
+	for (int64_t i = 0; i < selected.size(); ++i) {
+		if (auto *mesh = Object::cast_to<HewnMesh3D>(selected[i])) {
+			targets.push_back(mesh);
+		}
+	}
+	if (targets.empty() && plugin->get_edited()) {
+		targets.push_back(plugin->get_edited());
+	}
+	for (auto *mesh : targets) {
+		PackedInt32Array indices;
+		for (int f = 0; f < mesh->get_face_count(); ++f) {
+			indices.push_back(f);
+		}
+		faces.push_back(indices);
+	}
+	if (!targets.empty()) {
+		plugin->_commit_material(copy, targets, faces);
 	}
 }
 
@@ -553,25 +546,6 @@ void HewnDock::_on_repair_mapping() {
 	if (shown_any.is_valid() && plugin->texture_dock) {
 		plugin->texture_dock->map_material(shown_any, HewnTextureBrowser::texture_of(shown_any));
 		_refresh_texture_section();
-	}
-}
-
-void HewnDock::_on_fix_mapping() {
-	if (plugin->texture_dock) {
-		plugin->texture_dock->fix_material_mapping();
-		_refresh_texture_section();
-	}
-}
-
-void HewnDock::_on_edit_default() {
-	if (plugin->texture_dock && plugin->texture_dock->ask_material_dir(callable_mp(this, &HewnDock::_on_edit_default))) {
-		return;
-	}
-	if (plugin->texture_dock) {
-		Ref<Material> m = plugin->texture_dock->default_material(true);
-		if (m.is_valid()) {
-			hw_editor::edit_in_inspector(m);
-		}
 	}
 }
 
@@ -589,11 +563,5 @@ void HewnDock::_on_uv_lock(bool p_on) {
 		if (b && b->is_pressed() != p_on) {
 			b->set_pressed_no_signal(p_on);
 		}
-	}
-}
-
-void HewnDock::_on_default_filter(bool p_nearest) {
-	if (plugin->texture_dock) {
-		plugin->texture_dock->set_default_nearest(p_nearest);
 	}
 }

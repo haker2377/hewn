@@ -18,6 +18,7 @@
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/editor_file_system.hpp>
 #include <godot_cpp/classes/editor_interface.hpp>
+#include <godot_cpp/classes/editor_resource_picker.hpp>
 #include <godot_cpp/classes/editor_resource_preview.hpp>
 #include <godot_cpp/classes/editor_settings.hpp>
 #include <godot_cpp/classes/file_access.hpp>
@@ -207,12 +208,6 @@ void HewnTextureBrowser::setup(HewnEditorPlugin *p_plugin) {
 	subfolders->set_pressed(es.is_valid() && settings_on() && (bool)es->get_project_metadata("hewn", "texture_subfolders", false));
 	subfolders->connect("toggled", callable_mp(this, &HewnTextureBrowser::_on_subfolders));
 	bar->add_child(subfolders);
-	nearest = memnew(CheckBox);
-	nearest->set_text("Nearest");
-	nearest->set_tooltip_text("New materials use nearest filtering (crisp pixels). The material of a texture already used: its Closest / Linear in the Material tab");
-	nearest->set_pressed(es.is_valid() && (bool)es->get_project_metadata("hewn", "default_nearest", false));
-	nearest->connect("toggled", callable_mp(this, &HewnTextureBrowser::_on_nearest));
-	bar->add_child(nearest);
 	current_button = memnew(Button);
 	current_button->set_name("CurrentTexture");
 	current_button->set_visible(false);
@@ -231,12 +226,54 @@ void HewnTextureBrowser::setup(HewnEditorPlugin *p_plugin) {
 	ml->set_tooltip_text("All the materials of the project: what kind each is (made for an image, blend of several textures, shader...) and the images it uses; double click puts one on the selection. Right click on a texture: the materials using it");
 	ml->connect("pressed", callable_mp(this, &HewnTextureBrowser::_on_material_list_button));
 	bar->add_child(ml);
-	Button *md = memnew(Button);
-	md->set_button_icon(theme_icon("Folder"));
-	md->set_text("Materials");
-	md->set_tooltip_text("Folder where the materials made for textures are saved");
-	md->connect("pressed", callable_mp(this, &HewnTextureBrowser::_on_material_dir_button));
-	bar->add_child(md);
+	Button *settings = icon_button("Tools", "Material Creation");
+	settings->set_name("MaterialCreationButton");
+	settings->connect("pressed", callable_mp(this, &HewnTextureBrowser::_creation_open));
+	creation = memnew(AcceptDialog);
+	creation->set_title(T("Material Creation"));
+	creation->set_name("MaterialCreation");
+	add_child(creation);
+	auto *options = memnew(VBoxContainer);
+	options->set_custom_minimum_size(Vector2(340 * EditorInterface::get_singleton()->get_editor_scale(), 0));
+	creation->add_child(options);
+	auto *label = memnew(Label);
+	label->set_text("Material Template");
+	options->add_child(label);
+	template_picker = memnew(EditorResourcePicker);
+	template_picker->set_name("MaterialTemplate");
+	template_picker->set_base_type("StandardMaterial3D");
+	template_picker->set_tooltip_text("New materials copy this resource. The image, filtering and UV scale come from Textures.");
+	template_picker->connect("resource_changed", callable_mp(this, &HewnTextureBrowser::_template_changed));
+	template_picker->connect("resource_selected", callable_mp(this, &HewnTextureBrowser::_template_selected));
+	options->add_child(template_picker);
+	if (es.is_valid() && settings_on()) {
+		template_path = es->get_project_metadata("hewn", "material_template", String());
+	}
+	label = memnew(Label);
+	label->set_text("Materials Folder");
+	options->add_child(label);
+	folder_button = memnew(Button);
+	folder_button->set_button_icon(theme_icon("Folder"));
+	folder_button->set_clip_text(true);
+	folder_button->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
+	folder_button->connect("pressed", callable_mp(this, &HewnTextureBrowser::_on_material_dir_button));
+	options->add_child(folder_button);
+	nearest = memnew(CheckBox);
+	nearest->set_text("Nearest Filtering");
+	nearest->set_pressed(es.is_valid() && (bool)es->get_project_metadata("hewn", "default_nearest", false));
+	nearest->connect("toggled", callable_mp(this, &HewnTextureBrowser::_on_nearest));
+	options->add_child(nearest);
+	auto_alpha = memnew(CheckBox);
+	auto_alpha->set_name("DetectMaterialAlpha");
+	auto_alpha->set_text("Detect Transparency");
+	auto_alpha->set_pressed(!es.is_valid() || !settings_on() || (bool)es->get_project_metadata("hewn", "material_auto_alpha", true));
+	auto_alpha->connect("toggled", callable_mp(this, &HewnTextureBrowser::_auto_alpha_changed));
+	options->add_child(auto_alpha);
+	auto *repair = memnew(Button);
+	repair->set_text("Fix Material Mapping");
+	repair->set_tooltip_text("Materials of the project made by hand, by a script or as shader materials get mapped to the image they show, so clicking that image uses them instead of making a new material");
+	repair->connect("pressed", callable_mp(this, &HewnTextureBrowser::_repair_mappings));
+	options->add_child(repair);
 
 	list = memnew(ItemList);
 	list->set_name("TextureList");
@@ -838,7 +875,8 @@ bool HewnTextureBrowser::ask_material_dir(const Callable &p_then) {
 }
 
 void HewnTextureBrowser::_on_material_dir_button() {
-	material_dir_then = Callable();
+	material_dir_then = callable_mp(this, &HewnTextureBrowser::_creation_open);
+	creation->hide();
 	material_dir_dialog->set_title(T("Materials Folder"));
 	material_dir_dialog->set_current_dir(material_dir());
 	material_dir_dialog->popup_file_dialog();
@@ -901,9 +939,9 @@ Ref<Material> HewnTextureBrowser::material_for_image(const String &p_image) {
 	if (tex.is_null()) {
 		return Ref<Material>();
 	}
-	// a copy of the default material (Material tab: Edit Default Material), with this texture
+	// New materials inherit the template once.
 	Ref<StandardMaterial3D> m;
-	Ref<StandardMaterial3D> tpl = default_material(false);
+	Ref<StandardMaterial3D> tpl = default_material();
 	if (tpl.is_valid()) {
 		m = tpl->duplicate();
 		m->remove_meta(META_IMAGE);
@@ -912,9 +950,11 @@ Ref<Material> HewnTextureBrowser::material_for_image(const String &p_image) {
 	}
 	m->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, tex);
 	m->set_texture_filter(nearest->is_pressed() ? BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS : BaseMaterial3D::TEXTURE_FILTER_LINEAR_WITH_MIPMAPS);
-	Ref<Image> img = tex->get_image();
-	if (img.is_valid() && img->detect_alpha() != Image::ALPHA_NONE && m->get_transparency() == BaseMaterial3D::TRANSPARENCY_DISABLED) {
-		m->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR); // (foliage, fences: cut-out)
+	if (auto_alpha->is_pressed() && m->get_transparency() == BaseMaterial3D::TRANSPARENCY_DISABLED) {
+		Ref<Image> img = tex->get_image();
+		if (img.is_valid() && img->detect_alpha() != Image::ALPHA_NONE) {
+			m->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR);
+		}
 	}
 	m->set_meta(META_IMAGE, p_image);
 	_apply_density(m);
@@ -1007,7 +1047,7 @@ int HewnTextureBrowser::fix_material_mapping() {
 	int n = 0;
 	const String tpl = default_material_path();
 	for (const String &f : files) {
-		if (f == tpl || !_material_type(f)) {
+		if (f == tpl || f.get_file() == "_default_material.tres" || !_material_type(f)) {
 			continue;
 		}
 		Ref<Material> m = rl->load(f);
@@ -1046,39 +1086,98 @@ int HewnTextureBrowser::fix_material_mapping() {
 	return n;
 }
 
+// No explicit choice: keep following the original per-folder template.
 String HewnTextureBrowser::default_material_path() const {
-	return join_path(material_dir(), "_default_material.tres");
+	if (template_path.is_empty()) {
+		return join_path(material_dir(), "_default_material.tres");
+	}
+	return template_path == "none" ? String() : ResourceUID::ensure_path(template_path);
 }
 
-Ref<Material> HewnTextureBrowser::default_material(bool p_create) {
+Ref<Material> HewnTextureBrowser::default_material() const {
 	const String path = default_material_path();
-	if (FileAccess::file_exists(path)) {
-		return ResourceLoader::get_singleton()->load(path);
+	if (path.is_empty() || !FileAccess::file_exists(path)) {
+		return {};
 	}
-	if (!p_create) {
-		return Ref<Material>();
+	Ref<StandardMaterial3D> tpl = ResourceLoader::get_singleton()->load(path);
+	return tpl;
+}
+
+void HewnTextureBrowser::_creation_refresh() {
+	folder_button->set_text(material_dir());
+	folder_button->set_tooltip_text(material_dir());
+	template_picker->set_edited_resource(default_material());
+}
+
+void HewnTextureBrowser::_creation_open() {
+	_creation_refresh();
+	creation->popup_centered();
+}
+
+void HewnTextureBrowser::_template_selected(const Ref<Resource> &resource, bool) {
+	creation->hide();
+	hw_editor::edit_in_inspector(resource);
+}
+
+void HewnTextureBrowser::_template_changed(const Ref<Resource> &resource) {
+	Ref<StandardMaterial3D> tpl = resource;
+	if (resource.is_valid() && tpl.is_null()) {
+		_creation_refresh();
+		return;
 	}
-	Ref<StandardMaterial3D> m;
-	m.instantiate();
-	m->set_texture_filter(get_default_nearest() ? BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS : BaseMaterial3D::TEXTURE_FILTER_LINEAR_WITH_MIPMAPS);
-	DirAccess::make_dir_recursive_absolute(material_dir());
-	if (ResourceSaver::get_singleton()->save(m, path) != OK) {
-		return m;
+	String selected_path = tpl.is_valid() ? tpl->get_path() : String();
+	if (tpl.is_valid() && (selected_path.is_empty() || selected_path.contains("::"))) {
+		if (ask_material_dir(callable_mp(this, &HewnTextureBrowser::_template_changed).bind(resource))) {
+			creation->hide();
+			return;
+		}
+		const String dir_path = material_dir();
+		DirAccess::make_dir_recursive_absolute(dir_path);
+		const String path = hw_editor::unused_path(join_path(dir_path, "_default_material.tres"));
+		tpl = tpl->duplicate();
+		tpl->remove_meta(META_IMAGE);
+		if (ResourceSaver::get_singleton()->save(tpl, path, ResourceSaver::FLAG_CHANGE_PATH) != OK) {
+			_creation_refresh();
+			set_status(T("Could not save the material template"));
+			return;
+		}
+		selected_path = path;
+		EditorInterface::get_singleton()->get_resource_filesystem()->update_file(path);
 	}
-	if (EditorFileSystem *efs = EditorInterface::get_singleton()->get_resource_filesystem()) {
-		efs->update_file(path);
+	template_path = "none";
+	if (tpl.is_valid()) {
+		// A newly saved resource may not have a registered UID until the next scan.
+		template_path = selected_path;
+		const String uid = ResourceUID::path_to_uid(template_path);
+		if (uid.begins_with("uid://") && ResourceUID::ensure_path(uid) == template_path) {
+			template_path = uid;
+		}
 	}
-	return ResourceLoader::get_singleton()->load(path);
+	Ref<EditorSettings> es = EditorInterface::get_singleton()->get_editor_settings();
+	if (es.is_valid() && settings_on()) {
+		es->set_project_metadata("hewn", "material_template", template_path);
+	}
+	_creation_refresh();
+	if (!creation->is_visible()) {
+		creation->popup_centered();
+	}
+}
+
+void HewnTextureBrowser::_auto_alpha_changed(bool enabled) {
+	Ref<EditorSettings> es = EditorInterface::get_singleton()->get_editor_settings();
+	if (es.is_valid() && settings_on()) {
+		es->set_project_metadata("hewn", "material_auto_alpha", enabled);
+	}
+}
+
+void HewnTextureBrowser::_repair_mappings() {
+	creation->hide();
+	fix_material_mapping();
+	plugin->dock->refresh();
 }
 
 bool HewnTextureBrowser::get_default_nearest() const {
 	return nearest && nearest->is_pressed();
-}
-
-void HewnTextureBrowser::set_default_nearest(bool p_on) {
-	if (nearest) {
-		nearest->set_pressed(p_on);
-	}
 }
 
 float HewnTextureBrowser::pixels_per_meter() const {

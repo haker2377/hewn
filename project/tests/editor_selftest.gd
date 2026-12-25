@@ -139,6 +139,7 @@ func _compatibility(scene: Node) -> void:
 	await _test_editor_api(scene)
 	await _test_extension_tools(scene)
 	await _test_selection_panel(scene)
+	await _test_material_panel(scene)
 	await _test_commands(scene)
 	await _test_uv_atlas(scene)
 	var magnet := godot_snap()
@@ -326,6 +327,58 @@ func _test_extension_tools(scene: Node) -> void:
 	await frames(3)
 	check(not HewnEditor.activate_tool("TestInteractive"), "API: tool cleanup")
 	panel.free()
+
+
+func _test_material_panel(scene: Node) -> void:
+	var base := EditorInterface.get_base_control()
+	var picker := base.find_child("SelectionMaterialPicker", true, false) as EditorResourcePicker
+	var props := base.find_child("MaterialProperties", true, false) as EditorInspector
+	var unique := base.find_child("UniqueSelectionMaterial", true, false) as Button
+	var browser := base.find_child("HewnTextures", true, false)
+	var creation := browser.find_child("MaterialCreation", true, false) as AcceptDialog
+	var template := creation.find_child("MaterialTemplate", true, false) as EditorResourcePicker
+	check(template.base_type == "StandardMaterial3D" and creation.find_child("DetectMaterialAlpha", true, false) != null, "material panel: creation settings")
+	var mesh := HewnMesh3D.new()
+	scene.add_child(mesh)
+	mesh.owner = scene
+	mesh.shape = 1
+	var original := StandardMaterial3D.new()
+	original.roughness = 0.42
+	mesh.set_materials([original])
+	await select_node(mesh)
+	await frames(5)
+	var uv := mesh.get_face_uvs(0)
+	unique.pressed.emit()
+	await frames(5)
+	check(mesh.get_materials()[mesh.get_face_material(0)] != original and mesh.get_face_uvs(0) == uv, "material panel: unique object preserves UV")
+	await undo(mesh)
+	await frames(6)
+	await key(KEY_TAB)
+	await key(KEY_3)
+	mesh.select_faces([0, 1])
+	await frames(9)
+	check(picker.edited_resource == original, "material panel: active selection")
+	picker.resource_selected.emit(original, false)
+	await frames(4)
+	check(props.visible and props.get_edited_object() == original, "material panel: inline inspector")
+	unique.pressed.emit()
+	await frames(6)
+	var copy := mesh.get_materials()[mesh.get_face_material(0)] as StandardMaterial3D
+	check(copy != original and copy != null and is_equal_approx(copy.roughness, original.roughness) and mesh.get_materials()[mesh.get_face_material(1)] == copy and mesh.get_materials()[mesh.get_face_material(2)] == original, "material panel: isolate selected faces")
+	await undo(mesh)
+	await frames(8)
+	check(mesh.get_materials()[mesh.get_face_material(0)] == original, "material panel: undo unique")
+	var shader := ShaderMaterial.new()
+	picker.resource_changed.emit(shader)
+	await frames(5)
+	check(picker.edited_resource == shader and props.get_edited_object() == shader, "material panel: shader resource")
+	picker.resource_selected.emit(shader, false)
+	await frames(3)
+	check(not props.visible and props.get_edited_object() == null, "material panel: collapse")
+	await key(KEY_TAB)
+	EditorInterface.get_selection().clear()
+	mesh.queue_free()
+	await frames(4)
 
 
 func _test_selection_panel(scene: Node) -> void:

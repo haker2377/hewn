@@ -1151,6 +1151,8 @@ Simplifies the mesh: removes part of the triangles or merges faces lying almost 
 The pictures of the project. A click on a picture puts it on the selected faces, in object mode on the selected
 objects. A picture can be dragged onto a face or an object.
 
+- Material Creation sets the template, folder, filtering and transparency detection for new materials.
+
 ![](images/textures_dock.png)
 
 ### Texture Transfer
@@ -1234,8 +1236,8 @@ Faces moved in edit mode take their texture with them.
 
 ### Material Tab
 
-The mesh's materials and the texture settings of the selected faces: filtering, transparency, vertex colors,
-roughness, metallic.
+- Click the material to expand its properties.
+- Make Unique for Selection gives the selected faces or objects their own copy of the material.
 
 ![](images/material_tab.png)
 

@@ -2214,12 +2214,6 @@ void HewnDock::_build_material_tab() {
 	material_hint->hide();
 	v->add_child(material_hint);
 	_build_texture_section(v);
-	header(v, "Apply material");
-	material_picker = memnew(EditorResourcePicker);
-	material_picker->set_base_type("Material");
-	material_picker->set_tooltip_text("Drag a material here (or pick / create one): it goes onto the selected faces, or the whole selected objects");
-	material_picker->connect("resource_changed", callable_mp(this, &HewnDock::_on_material_picked));
-	v->add_child(material_picker);
 	header(v, "On this mesh");
 	material_slots = memnew(VBoxContainer);
 	v->add_child(material_slots);
@@ -2621,9 +2615,10 @@ Color HewnDock::get_paint_color() const {
 
 void HewnDock::_on_material_picked(const Ref<Resource> &p_res) {
 	Ref<Material> mat = p_res;
-	material_picker->set_edited_resource(Ref<Resource>());
-	if (mat.is_valid()) {
-		plugin->apply_material_to_selection(mat);
+	if (!mat_syncing && (mat.is_valid() || p_res.is_null())) {
+		if (plugin->apply_material_to_selection(mat) < 0) {
+			_refresh_texture_section();
+		}
 	}
 }
 
