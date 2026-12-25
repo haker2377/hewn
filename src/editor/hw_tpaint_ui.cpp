@@ -922,7 +922,7 @@ void HewnDock::sync_tpaint_bar() {
 		const bool normal = plugin->tp_tool == 6;
 		const bool stamp = normal && mode == TN_STAMP;
 		tp_normal_pixel->set_visible(mode != TN_HEIGHT && mode != TN_STAMP);
-		Object::cast_to<Control>(tp_normal_max->get_parent())->set_visible(mode == TN_MOTION || mode == TN_TILT);
+		Object::cast_to<Control>(tp_normal_max->get_parent())->set_visible(mode == TN_HEIGHT || mode == TN_MOTION || mode == TN_TILT);
 		tp_normal_invert->set_visible(mode == TN_HEIGHT);
 		tp_stamp->set_visible(!stamp);
 		tp_normal_stamp->set_visible(stamp);

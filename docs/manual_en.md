@@ -1380,7 +1380,7 @@ One click paints one pixel. Pixel Grid shows the boundaries and outlines the pix
 ![](icons/tool_normals.svg)
 
 - Select a texture and use Relief to preview it.
-- Height raises the stroke. Enable Invert to carve a groove.
+- Height raises the stroke. Invert carves a groove. Max Angle controls the slope.
 - Set the direction with the sphere, a color, stroke direction or pen tilt. Enable 1 Pixel for precise edits.
 - For Normal Stamp, choose a normal map in Stamp.
 - Enable Normalize when blurring normals.

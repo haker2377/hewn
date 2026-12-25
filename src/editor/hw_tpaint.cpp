@@ -1272,6 +1272,9 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 				continue;
 			}
 			const float iw[3] = { 1.0f / ps.clip[i0].w, 1.0f / ps.clip[i1].w, 1.0f / ps.clip[i2].w };
+			// UVs are in texels. The local area ratio also includes the
+			// perspective factor w^3 / (w0 w1 w2) at the sampled point.
+			const float texel_area = normal == HewnDock::TN_HEIGHT ? Math::abs(det / sarea * iw[0] * iw[1] * iw[2]) : 0.f;
 			std::vector<Vector2> poly = { p[0], p[1], p[2] };
 			const Rect2 box(center - Vector2(reach, reach), Vector2(reach, reach) * 2.0f);
 			for (int side = 0; side < 4 && !poly.empty(); side++) {
@@ -1434,6 +1437,10 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 					acc = wgt;
 					const uint8_t *base = &tl.before[li * 4];
 					if (normal == HewnDock::TN_HEIGHT) {
+						if (tl.height.empty()) {
+							tl.height.resize(tl.w.size());
+						}
+						tl.height[li] = { radius * Math::sqrt(texel_area * c.w * c.w * c.w), strength };
 						auto &rect = changed[{ ps.target, tile }];
 						const Rect2i pixel(X, Y, 1, 1);
 						rect = rect.has_area() ? rect.merge(pixel) : pixel;
@@ -1507,25 +1514,32 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 	}
 	// Recompute the slope of the stroke's maximum coverage, including earlier
 	// dabs bordering a changed texel. Only write inside the painted footprint.
+	if (changed.empty()) {
+		return;
+	}
+	const float max_angle = Math::deg_to_rad((float)d->tp_normal_max->get_value()) * (d->tp_normal_invert->is_pressed() ? -1.f : 1.f);
+	// Central differences span two texels. Smoothstep's peak derivative is 1.5.
+	const float slope_scale = 0.5f / (ftype == 0 && !stamped ? 1.5f : 1.f);
 	for (const auto &entry : changed) {
 		const int id = entry.first.first;
 		auto &tx = tp_tex[id];
 		const int columns = (tx.w + TILE - 1) / TILE;
+		TPTile::HeightSample sample;
 		auto sample_height = [&](int x, int y, const uint8_t **before = nullptr) {
 			x = (x + tx.w) % tx.w;
 			y = (y + tx.h) % tx.h;
 			const auto it = tp_stroke.find({ id, y / TILE * columns + x / TILE });
-			if (it == tp_stroke.end()) {
+			if (it == tp_stroke.end() || it->second.height.empty()) {
 				return 0.f;
 			}
 			const int index = (y % TILE) * MIN(TILE, tx.w - x / TILE * TILE) + x % TILE;
 			if (before) {
 				*before = &it->second.before[index * 4];
+				sample = it->second.height[index];
 			}
 			return it->second.w[index];
 		};
 		const Rect2i box = entry.second.grow(1);
-		const float scale = d->tp_normal_invert->is_pressed() ? -4.f : 4.f;
 		for (int y = box.position.y; y < box.get_end().y; ++y) {
 			for (int x = box.position.x; x < box.get_end().x; ++x) {
 				const uint8_t *base = nullptr;
@@ -1535,10 +1549,13 @@ void HewnEditorPlugin::_tp_dab(const Vector2 &p_pos, float p_pressure, const Vec
 				const float dx = sample_height(x - 1, y) - sample_height(x + 1, y);
 				const float dy = sample_height(x, y + 1) - sample_height(x, y - 1);
 				uint8_t *dst = &tx.px[(((y + tx.h) % tx.h) * tx.w + (x + tx.w) % tx.w) * 4];
-				if (dx == 0.f && dy == 0.f) {
+				const float gradient = Math::sqrt(dx * dx + dy * dy);
+				const float angle = max_angle * MIN(gradient * sample.radius * slope_scale, MIN(sample.strength, 1.f));
+				if (angle == 0.f || gradient == 0.f) {
 					memcpy(dst, base, 3);
 				} else {
-					const Vector3 delta = Vector3(scale * dx, scale * dy, 1).normalized();
+					const float scale = Math::sin(angle) / gradient;
+					const Vector3 delta(scale * dx, scale * dy, Math::cos(angle));
 					hw_normal::write(dst, hw_normal::combine(hw_normal::decode(base), delta));
 				}
 			}

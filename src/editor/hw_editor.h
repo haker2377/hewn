@@ -3199,6 +3199,11 @@ public:
 		int tex = 0, tile = 0;
 		std::vector<uint8_t> before;
 		std::vector<float> w; // (the stroke's strength so far, by texel)
+		struct HeightSample {
+			float radius = 0.f; // in texture pixels
+			float strength = 0.f;
+		};
+		std::vector<HeightSample> height;
 	};
 	std::map<std::pair<int, int>, TPTile> tp_stroke;
 	bool tp_pick_pending = false, tp_line = false, tp_has_anchor = false;

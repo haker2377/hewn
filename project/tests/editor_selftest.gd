@@ -1732,11 +1732,38 @@ func _test_paint_targets(scene: Node) -> void:
 	mode.id_pressed.emit(5)
 	await frames(4)
 	check(target.item_count == 2 and choose.call("shader_parameter/mask"), "targets: only shader 2D textures")
+	base.find_child("Tool42", true, false).pressed.emit()
+	width.set_value(256)
+	height.set_value(256)
 	create.pressed.emit()
 	await frames(5)
 	var mask := sm.get_shader_parameter("mask") as Texture2D
 	check(mask != null and sm.get_shader_parameter("first") == null, "targets: assign chosen shader sampler")
 	if mask:
+		var max_angle := base.find_child("TPNormalMax", true, false)
+		var radius := base.find_child("TPRadius", true, false)
+		var strength := base.find_child("TPStrength", true, false)
+		var old := Vector3(max_angle.get_value(), radius.get_value(), strength.get_value())
+		var at := sp(mesh, mesh.get_face_center(visible_face(mesh)))
+		for params in [Vector3(45, 18, 1), Vector3(45, 36, 1), Vector3(30, 18, 0.5)]:
+			max_angle.set_value(params.x)
+			radius.set_value(params.y)
+			strength.set_value(params.z)
+			await click(at)
+			await _tp_file(mask.resource_path, false)
+			var result := Image.load_from_file(ProjectSettings.globalize_path(mask.resource_path))
+			var peak := 0.0
+			for y in result.get_height():
+				for x in result.get_width():
+					var c := result.get_pixel(x, y)
+					peak = maxf(peak, Vector2(c.r - 0.5, c.g - 0.5).length() * 2.0)
+			var degrees := rad_to_deg(asin(minf(peak, 1.0)))
+			check(absf(degrees - params.x * params.z) < 2.0, "targets: height slope %.2f degrees" % degrees)
+			await undo(mesh)
+		max_angle.set_value(old.x)
+		radius.set_value(old.y)
+		strength.set_value(old.z)
+		base.find_child("Tool30", true, false).pressed.emit()
 		color.color = Color.WHITE
 		menu.id_pressed.emit(1)
 		await _tp_file(mask.resource_path, false)
