@@ -242,6 +242,49 @@ Button *paint_icon_button(Container *p_parent, const Ref<Texture2D> &p_icon, con
 
 // ------------------------------------------------------------------ the header row
 
+void HewnDock::_paint_channel_buttons(HBoxContainer *mk, bool texture) {
+	const float es = EditorInterface::get_singleton()->get_editor_scale();
+	static const char *names[4] = { "R", "G", "B", "A" };
+	for (int k = 0; k < 4; k++) {
+		Button *b = memnew(Button);
+		b->set_toggle_mode(true);
+		b->set_pressed(true);
+		b->set_text(names[k]);
+		b->set_custom_minimum_size(Vector2(22 * es, 0));
+		auto style = [&](const Color &p_bg, const Color &p_border) {
+			Ref<StyleBoxFlat> st;
+			st.instantiate();
+			st->set_bg_color(p_bg);
+			st->set_border_color(p_border);
+			st->set_border_width_all(1);
+			st->set_corner_radius_all(3);
+			st->set_content_margin_all(2);
+			return st;
+		};
+		const Color on = CHANNEL_COLORS[k], off_bg(0.13f, 0.13f, 0.14f);
+		b->add_theme_stylebox_override("normal", style(off_bg, on * Color(0.45f, 0.45f, 0.45f)));
+		b->add_theme_stylebox_override("hover", style(off_bg.lightened(0.08f), on * Color(0.6f, 0.6f, 0.6f)));
+		b->add_theme_stylebox_override("pressed", style(on, on.lightened(0.3f)));
+		b->add_theme_stylebox_override("hover_pressed", style(on.lightened(0.12f), on.lightened(0.4f)));
+		b->add_theme_stylebox_override("focus", memnew(StyleBoxEmpty));
+		b->add_theme_color_override("font_color", Color(0.42f, 0.42f, 0.42f));
+		b->add_theme_color_override("font_hover_color", Color(0.6f, 0.6f, 0.6f));
+		b->add_theme_color_override("font_pressed_color", Color(0.05f, 0.05f, 0.05f));
+		b->add_theme_color_override("font_hover_pressed_color", Color(0.05f, 0.05f, 0.05f));
+		b->set_tooltip_text(vformat(T("Paint the %s channel"), names[k]));
+		b->set_meta("hw_on_color", on); // (on: its channel's color, its letter dark)
+		if (texture) {
+			b->set_name(String("TPChannel") + names[k]);
+			b->connect("toggled", callable_mp(this, &HewnDock::_on_tp_mask).bind(k));
+			tp_channels[k] = b;
+		} else {
+			b->connect("toggled", callable_mp(this, &HewnDock::_on_paint_mask).bind(k));
+			paint_mask_buttons[k] = b;
+		}
+		mk->add_child(b);
+	}
+}
+
 void HewnDock::build_paint_bar(HBoxContainer *p_modes_block) {
 	Ref<Theme> et = EditorInterface::get_singleton()->get_editor_theme();
 	const float es = EditorInterface::get_singleton()->get_editor_scale();
@@ -445,39 +488,7 @@ void HewnDock::build_paint_bar(HBoxContainer *p_modes_block) {
 	palette_button(cb, "VertexPalette");
 	// the channels painted (Ctrl+click: only that one / all again)
 	HBoxContainer *mk = block();
-	static const char *names[4] = { "R", "G", "B", "A" };
-	for (int k = 0; k < 4; k++) {
-		Button *b = memnew(Button);
-		b->set_toggle_mode(true);
-		b->set_pressed(true);
-		b->set_text(names[k]);
-		b->set_custom_minimum_size(Vector2(22 * es, 0));
-		auto style = [&](const Color &p_bg, const Color &p_border) {
-			Ref<StyleBoxFlat> st;
-			st.instantiate();
-			st->set_bg_color(p_bg);
-			st->set_border_color(p_border);
-			st->set_border_width_all(1);
-			st->set_corner_radius_all(3);
-			st->set_content_margin_all(2);
-			return st;
-		};
-		const Color on = CHANNEL_COLORS[k], off_bg(0.13f, 0.13f, 0.14f);
-		b->add_theme_stylebox_override("normal", style(off_bg, on * Color(0.45f, 0.45f, 0.45f)));
-		b->add_theme_stylebox_override("hover", style(off_bg.lightened(0.08f), on * Color(0.6f, 0.6f, 0.6f)));
-		b->add_theme_stylebox_override("pressed", style(on, on.lightened(0.3f)));
-		b->add_theme_stylebox_override("hover_pressed", style(on.lightened(0.12f), on.lightened(0.4f)));
-		b->add_theme_stylebox_override("focus", memnew(StyleBoxEmpty));
-		b->add_theme_color_override("font_color", Color(0.42f, 0.42f, 0.42f));
-		b->add_theme_color_override("font_hover_color", Color(0.6f, 0.6f, 0.6f));
-		b->add_theme_color_override("font_pressed_color", Color(0.05f, 0.05f, 0.05f));
-		b->add_theme_color_override("font_hover_pressed_color", Color(0.05f, 0.05f, 0.05f));
-		b->set_tooltip_text(vformat(T("Paint the %s channel"), names[k]));
-		b->set_meta("hw_on_color", on); // (on: its channel's color, its letter dark)
-		b->connect("toggled", callable_mp(this, &HewnDock::_on_paint_mask).bind(k));
-		mk->add_child(b);
-		paint_mask_buttons[k] = b;
-	}
+	_paint_channel_buttons(mk, false);
 	// the brush: radius, strength, falloff (and the pen), the cursor
 	HBoxContainer *br = block();
 	label(br, T("Radius"));

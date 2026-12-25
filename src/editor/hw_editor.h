@@ -1039,8 +1039,16 @@ public:
 	HewnDragField *tp_padding = nullptr, *tp_threshold = nullptr;
 	Control *tp_pad_box = nullptr, *tp_flood_box = nullptr;
 	CheckBox *tp_contiguous = nullptr, *tp_include_alpha = nullptr, *tp_antialias = nullptr;
-	OptionButton *tp_into = nullptr; // Albedo / Detail Layer
-	OptionButton *tp_uv = nullptr; // UV1 / UV2
+	OptionButton *tp_into = nullptr;
+	OptionButton *tp_preview = nullptr;
+	Button *tp_channels[4] = {};
+	int tp_mask = 15;
+	void _on_tp_mask(bool on, int index);
+	void _on_tp_preview(int index);
+	void _tp_slots();
+	String _tp_property() const;
+	void _paint_channel_buttons(HBoxContainer *box, bool texture);
+	OptionButton *tp_uv = nullptr; // UV1 / UV2 / Auto
 	HewnDragField *tp_width = nullptr, *tp_height = nullptr;
 	Button *tp_grid = nullptr;
 	HSlider *tp_grid_width = nullptr, *tp_grid_opacity = nullptr;
@@ -1167,6 +1175,8 @@ struct HwPaintTexture {
 };
 // a surface of the painted mesh: its triangles in the world, their texels, this view's clip coordinates
 struct HwPaintSurface {
+	bool uv2 = false;
+	Vector2 scale = Vector2(1, 1), offset;
 	mutable std::shared_ptr<hw_editor::TriBVH> tree;
 	int target = -1;
 	std::vector<Vector3> pos, nrm;

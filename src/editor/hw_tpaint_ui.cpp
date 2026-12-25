@@ -276,6 +276,9 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			return AFTER_GUI_INPUT_STOP;
 		}
 		const bool paint = tp_tool != 4 && !ctrl;
+		if (paint && !dock->tp_mask) {
+			return AFTER_GUI_INPUT_STOP;
+		}
 		int surface = _tp_surface_at(p_cam, mouse_pos);
 		if (line_commit && surface < 0) {
 			surface = _tp_surface_at(p_cam, start);
@@ -286,7 +289,7 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 		if (!_tp_prepare(paint && surface >= 0, false, surface)) {
 			EditorToaster *t = EditorInterface::get_singleton()->get_editor_toaster();
 			if (t) {
-				t->push_toast(T("Texture Paint: nothing to paint on this mesh (no UVs, or a shader material)"), EditorToaster::SEVERITY_WARNING);
+				t->push_toast(T("Texture Paint: check the selected texture slot and UVs on this surface"), EditorToaster::SEVERITY_WARNING);
 			}
 			return AFTER_GUI_INPUT_STOP;
 		}
@@ -436,7 +439,7 @@ void HewnEditorPlugin::_tp_new(int p_surface) {
 	if (_tp_prepare(true, true, p_surface)) {
 		tp_new_pending = false;
 	} else if (EditorToaster *t = EditorInterface::get_singleton()->get_editor_toaster()) {
-		t->push_toast(T("Texture Paint: nothing to paint on this mesh (no UVs, or a shader material)"), EditorToaster::SEVERITY_WARNING);
+		t->push_toast(T("Texture Paint: check the selected texture slot and UVs on this surface"), EditorToaster::SEVERITY_WARNING);
 	}
 }
 
@@ -449,7 +452,7 @@ void HewnEditorPlugin::tp_menu(int p_id) {
 		case 1:
 		case 2: {
 			// the whole picture: filled with the color / cleared (a Detail layer see-through, the albedo as loaded)
-			if (!_tp_prepare(true)) {
+			if (!dock->tp_mask || !_tp_prepare(true)) {
 				return;
 			}
 			std::vector<int> done;
@@ -461,21 +464,26 @@ void HewnEditorPlugin::tp_menu(int p_id) {
 				}
 				done.push_back(ps.target);
 				HwPaintTexture &t = tp_tex[ps.target];
+				if (t.source_hash.is_empty() || (dock->tp_mask != 15 && t.path.get_extension().to_lower() != "png")) {
+					continue;
+				}
 				const int tx = (t.w + 63) / 64, ty = (t.h + 63) / 64;
 				for (int i = 0; i < tx * ty; i++) {
 					_tp_tile(ps.target, i);
 				}
 				const bool detail = t.detail;
 				for (size_t i = 0; i < t.px.size(); i += 4) {
-					if (p_id == 1) {
-						t.px[i] = (uint8_t)CLAMP((int)std::lround(col.r * 255.0f), 0, 255);
-						t.px[i + 1] = (uint8_t)CLAMP((int)std::lround(col.g * 255.0f), 0, 255);
-						t.px[i + 2] = (uint8_t)CLAMP((int)std::lround(col.b * 255.0f), 0, 255);
-						t.px[i + 3] = (uint8_t)CLAMP((int)std::lround(col.a * 255.0f), 0, 255);
-					} else if (detail) {
-						t.px[i + 3] = 0;
-					} else {
-						memcpy(&t.px[i], &t.orig[i], 4);
+					for (int k = 0; k < 4; ++k) {
+						if (!(dock->tp_mask & (1 << k))) {
+							continue;
+						}
+						if (p_id == 1) {
+							t.px[i + k] = (uint8_t)CLAMP((int)std::lround(col[k] * 255.0f), 0, 255);
+						} else if (!detail) {
+							t.px[i + k] = t.orig[i + k];
+						} else if (k == 3) {
+							t.px[i + k] = 0;
+						}
 					}
 				}
 				t.dirty = t.unsaved = true;
@@ -496,7 +504,7 @@ void HewnEditorPlugin::tp_menu(int p_id) {
 		case 5: {
 			_tp_stroke_end();
 			MeshInstance3D *mi = tp_mesh();
-			if (!mi || mi->get_mesh()->get_surface_count() == 0) {
+			if (!mi || mi->get_mesh().is_null() || dock->_tp_property().is_empty() || mi->get_mesh()->get_surface_count() == 0) {
 				break;
 			}
 			const Ref<Material> first = mi->get_active_material(0);
@@ -617,12 +625,20 @@ void HewnDock::build_tpaint_bar() {
 	};
 	// the first row: what is painted
 	HBoxContainer *wb = row1();
-	tp_into = option(wb, { "Albedo", "Detail Layer" }, "Paint into the material's albedo texture (UV1), or into a Detail layer over it (UV1 or UV2: a picture of its own over a tiled material)");
+	tp_into = option(wb, {}, "Texture to paint on the material under the brush");
+	tp_into->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
+	tp_into->set_clip_text(true);
+	tp_into->set_custom_minimum_size(Vector2(134 * es, 0));
 	tp_into->set_name("TPInto");
-	tp_into->connect("item_selected", callable_mp(this, &HewnDock::_on_tp_target));
-	tp_uv = option(wb, { "UV1", "UV2" }, "The Detail layer's UVs: UV1 (as the material's), UV2 (the lightmap's unwrap: every face its own place)");
+	tp_into->connect("item_selected", callable_mp(this, &HewnDock::_on_tp_target).bind(-1).unbind(1));
+	tp_uv = option(wb, { "UV1", "UV2", "Auto" }, "Auto follows the material. For shaders select the UV used by the sampler.");
+	tp_uv->select(2);
 	tp_uv->set_name("TPUV");
 	tp_uv->connect("item_selected", callable_mp(this, &HewnDock::_on_tp_target));
+	_paint_channel_buttons(row1(), true);
+	tp_preview = option(row1(), { "Material", "Texture", "R", "G", "B", "A" }, "Preview the material, texture or one channel in grayscale");
+	tp_preview->set_name("TPPreview");
+	tp_preview->connect("item_selected", callable_mp(this, &HewnDock::_on_tp_preview));
 	HBoxContainer *sb2 = row1();
 	Button *create = memnew(Button);
 	create->set_name("TPNew");
@@ -839,7 +855,13 @@ void HewnDock::sync_tpaint_bar() {
 		tp_pad_box->set_visible(!by_color);
 	}
 	if (tp_uv && tp_into) {
-		tp_uv->set_visible(tp_into->get_selected() == 1); // (the albedo: UV1 only)
+		const String prop = _tp_property();
+		const bool shader = prop.begins_with("shader_parameter/");
+		tp_uv->set_visible(shader || prop == "detail_albedo" || prop == "detail_normal");
+		tp_uv->set_item_disabled(2, shader);
+		if (shader && tp_uv->get_selected() == 2) {
+			tp_uv->select(0);
+		}
 	}
 	if (tp_falloff_curve && tp_falloff) {
 		tp_falloff_curve->set_visible(tp_falloff->get_selected() == 6);
@@ -864,7 +886,29 @@ void HewnDock::_on_tp_changed() {
 	}
 }
 
+void HewnDock::_on_tp_mask(bool, int index) {
+	const bool solo = Input::get_singleton()->is_key_pressed(KEY_CTRL) || Input::get_singleton()->is_key_pressed(KEY_META);
+	const int previous = tp_mask;
+	tp_mask = 0;
+	for (int k = 0; k < 4; ++k) {
+		if (solo) {
+			tp_channels[k]->set_pressed_no_signal(previous == (1 << index) || k == index);
+		}
+		if (tp_channels[k]->is_pressed()) {
+			tp_mask |= 1 << k;
+		}
+	}
+	plugin->update_overlays();
+}
+
+void HewnDock::_on_tp_preview(int) {
+	plugin->update_overlays();
+}
+
 void HewnDock::_on_tp_target(int p_unused) {
+	if (p_unused == -1 && !_tp_property().begins_with("shader_parameter/")) {
+		tp_uv->select(2);
+	}
 	sync_tpaint_bar();
 	if (plugin) {
 		plugin->tp_settings_changed();

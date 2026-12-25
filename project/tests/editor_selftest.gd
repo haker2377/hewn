@@ -1557,6 +1557,122 @@ func _test_shared_paint(scene: Node) -> void:
 	await frames(5)
 
 
+func _test_paint_targets(scene: Node) -> void:
+	var base := EditorInterface.get_base_control()
+	var mesh := HewnMesh3D.new()
+	mesh.name = "PaintTargets%d" % Time.get_ticks_usec()
+	var prefix := mesh.name.to_snake_case() + "_"
+	scene.add_child(mesh)
+	mesh.owner = scene
+	mesh.shape = 1
+	var mat := StandardMaterial3D.new()
+	mat.ao_on_uv2 = true
+	mesh.apply_material(mat)
+	await select_node(mesh)
+	await frames(4)
+	var mode := base.find_child("InteractionMode", true, false).get_popup() as PopupMenu
+	mode.id_pressed.emit(5)
+	await frames(3)
+	var target := base.find_child("TPInto", true, false) as OptionButton
+	var preview := base.find_child("TPPreview", true, false) as OptionButton
+	var create := base.find_child("TPNew", true, false) as Button
+	var menu := base.find_child("TPMenu", true, false).get_popup() as PopupMenu
+	var color := base.find_child("TPColor", true, false) as ColorPickerButton
+	var old_color := color.color
+	var width := base.find_child("TPWidth", true, false)
+	var height := base.find_child("TPHeight", true, false)
+	var size := Vector2(width.get_value(), height.get_value())
+	width.set_value(16)
+	height.set_value(16)
+	var choose := func(prop):
+		for i in target.item_count:
+			if target.get_item_metadata(i) == prop:
+				target.select(i)
+				target.item_selected.emit(i)
+				return true
+		return false
+	check(choose.call("normal_texture") and not choose.call("orm_texture"), "targets: standard maps")
+	create.pressed.emit()
+	await frames(6)
+	check(mat.normal_enabled and mat.normal_texture != null and mat.albedo_texture == null, "targets: normal only")
+	if mat.normal_texture:
+		var file := mat.normal_texture.resource_path
+		var initial := Image.load_from_file(ProjectSettings.globalize_path(file)).get_pixel(0, 0)
+		check(initial == Color8(128, 128, 255), "targets: neutral normal")
+		for c in ["R", "B", "A"]:
+			base.find_child("TPChannel" + c, true, false).button_pressed = false
+		color.color = Color(1, 0, 0, 0)
+		menu.id_pressed.emit(1)
+		await _tp_file(file, false)
+		var changed := Image.load_from_file(ProjectSettings.globalize_path(file)).get_pixel(0, 0)
+		check(changed == Color8(128, 0, 255), "targets: fill only green")
+		await undo(mesh)
+		await _tp_file(file, false)
+		check(Image.load_from_file(ProjectSettings.globalize_path(file)).get_pixel(0, 0) == initial, "targets: undo masked fill")
+		var at := sp(mesh, mesh.get_face_center(visible_face(mesh)))
+		for tool in ["Tool40", "Tool30", "Tool33"]:
+			base.find_child(tool, true, false).pressed.emit()
+			await click(at)
+			await _tp_file(file, false)
+			var image := Image.load_from_file(ProjectSettings.globalize_path(file))
+			var protected := true
+			var painted := false
+			for y in image.get_height():
+				for x in image.get_width():
+					var pixel := image.get_pixel(x, y)
+					protected = protected and pixel.r8 == 128 and pixel.b8 == 255 and pixel.a8 == 255
+					painted = painted or pixel.g8 < 128
+			check(protected and painted, "targets: masked stroke " + tool)
+			await undo(mesh)
+		base.find_child("Tool30", true, false).pressed.emit()
+		for c in ["R", "B", "A"]:
+			base.find_child("TPChannel" + c, true, false).button_pressed = true
+		for i in [1, 2, 5, 0]:
+			preview.select(i)
+			preview.item_selected.emit(i)
+			await frames(2)
+		check(mesh.material_override == null and mesh.get_active_material(0) == mat, "targets: preview leaves material intact")
+	choose.call("ao_texture")
+	create.pressed.emit()
+	await frames(5)
+	check(mat.ao_texture != null and mat.ao_enabled and mesh.lightmap_uv2, "targets: auto AO UV2")
+	await key(KEY_TAB)
+	var sm := ShaderMaterial.new()
+	sm.shader = Shader.new()
+	sm.shader.code = "shader_type spatial; uniform sampler2D first; uniform sampler2D mask; uniform float amount; uniform sampler2DArray layers;"
+	mesh.apply_material(sm)
+	await select_node(mesh)
+	await frames(3)
+	mode.id_pressed.emit(5)
+	await frames(4)
+	check(target.item_count == 2 and choose.call("shader_parameter/mask"), "targets: only shader 2D textures")
+	create.pressed.emit()
+	await frames(5)
+	var mask := sm.get_shader_parameter("mask") as Texture2D
+	check(mask != null and sm.get_shader_parameter("first") == null, "targets: assign chosen shader sampler")
+	if mask:
+		color.color = Color.WHITE
+		menu.id_pressed.emit(1)
+		await _tp_file(mask.resource_path, false)
+		check(Image.load_from_file(ProjectSettings.globalize_path(mask.resource_path)).get_pixel(0, 0) == Color.WHITE, "targets: paint shader sampler")
+		await undo(mesh)
+		await undo(mesh)
+		check(sm.get_shader_parameter("mask") == null, "targets: undo shader assignment")
+	await key(KEY_TAB)
+	width.set_value(size.x)
+	height.set_value(size.y)
+	color.color = old_color
+	EditorInterface.get_selection().clear()
+	scene.remove_child(mesh)
+	mesh.queue_free()
+	await frames(3)
+	for file in DirAccess.get_files_at("res://tests"):
+		if file.begins_with(prefix):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path("res://tests/" + file))
+	EditorInterface.get_resource_filesystem().scan()
+	await frames(5)
+
+
 func _test_paint_materials(scene: Node) -> void:
 	var base := EditorInterface.get_base_control()
 	var m := HewnMesh3D.new()
@@ -9497,6 +9613,7 @@ func _run() -> void:
 	await _test_paint_materials(scene)
 	await _test_shared_paint(scene)
 	await _test_texture_fill(scene)
+	await _test_paint_targets(scene)
 	await _r89(scene)
 	await select_node(r49_m)
 	# Shift+Alt on a selected loop: it goes again

@@ -1356,10 +1356,11 @@ The Material tab: the texture moves across the faces (water, a conveyor).
 
 ![](images/texture_paint.png)
 
-The menu at the start of the toolbar, Tab leaves. Paints on the albedo (UV1) or on the Detail layer (UV1 or UV2). Set the
-width and height, then click New. If the mesh has several materials, click one on the model. Esc or RMB cancels.
-The PNG goes next to the scene. The first stroke also creates a missing texture for the material under the cursor.
+Choose a texture. New or the first stroke creates a PNG next to the scene. For multiple materials, click one on the model. Tab exits.
 
+- UVs follow the material. For shaders choose a sampler and UV1 or UV2.
+- R G B A select the channels to paint. Ctrl+click isolates one or enables all.
+- Preview the material, texture or one channel in grayscale.
 - Shift + wheel or drag - radius, Ctrl - strength.
 - Ctrl+click - eyedropper, X - swap colors.
 - Alt+click - line from the last point. Alt+drag - line between two points.
@@ -1368,7 +1369,7 @@ The PNG goes next to the scene. The first stroke also creates a missing texture 
 ![](icons/tool_paint.svg) ![](icons/tp_erase.svg)\
 **Keys:** B / E
 
-Erase clears the Detail layer and brings the albedo back to how it was.
+Erase reduces Detail Albedo opacity and restores the original colors on other textures.
 
 ### Pencil
 ![](icons/tool_pencil.svg)
