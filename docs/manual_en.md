@@ -1366,6 +1366,13 @@ Choose a texture. New or the first stroke creates a lossless WebP or PNG next to
 - Ctrl+click - eyedropper, X - swap colors.
 - Alt+click - line from the last point. Alt+drag - line between two points.
 
+### Layers
+![](icons/tool_paint.svg) ![](icons/tool_fill.svg)
+- In **Layers** on the right, select a material, click **Create Layers** and choose channels.
+- Select a layer and a channel in the top bar. For a fill layer, choose a color, value or texture.
+- A black mask hides a layer or group. A white mask reveals it. Click the mask thumbnail and paint on the model. All channels share the mask.
+- **Save Set** saves the layers as a separate resource. **Export Channel** saves the resulting image.
+
 ### Draw and Erase
 ![](icons/tool_paint.svg) ![](icons/tp_erase.svg)\
 **Keys:** B / E

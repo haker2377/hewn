@@ -3,6 +3,7 @@
 #include "hw_editor_register.h"
 
 #include "hw_editor.h"
+#include "hw_layers.h"
 #include "hw_paint_undo.h"
 #include "hw_mcp.h"
 #include "hw_quad.h"
@@ -32,6 +33,7 @@ void hw_editor_register() {
 	GDREGISTER_INTERNAL_CLASS(HewnProfileDialog);
 	GDREGISTER_INTERNAL_CLASS(HewnDock);
 	GDREGISTER_INTERNAL_CLASS(HewnTextureBrowser);
+	GDREGISTER_INTERNAL_CLASS(HewnLayersDock);
 	GDREGISTER_INTERNAL_CLASS(HewnPaintUndo);
 	GDREGISTER_INTERNAL_CLASS(HewnPrefabBrowser);
 	GDREGISTER_INTERNAL_CLASS(HewnScatterDock);

@@ -58,7 +58,7 @@ void HewnEditorPlugin::_update_shape_panel() {
 	} else if (into_shape && modal == MODAL_NONE) {
 		_clear_into();
 	}
-	const bool want = n && (into || (n->is_inside_tree() && mode == MODE_OBJECT)) && modal == MODAL_NONE && n->get_shape() != hewn::shapes::CUSTOM && surface &&
+	const bool want = !tpaint && n && (into || (n->is_inside_tree() && mode == MODE_OBJECT)) && modal == MODAL_NONE && n->get_shape() != hewn::shapes::CUSTOM && surface &&
 			surface->is_visible_in_tree() && !_scene_panel_up();
 	if (!want) {
 		if (shape_panel && shape_panel->is_visible()) {

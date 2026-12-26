@@ -1,6 +1,8 @@
 // Hewn is an editor tool: exported games do not need it. While a project is exported every scene's Hewn nodes
 // become plain Godot nodes (meshes, collision, groups and metadata), and Hewn's own files stay out of the export.
 #include "hw_editor.h"
+#include "hw_layers.h"
+#include <godot_cpp/classes/portable_compressed_texture2d.hpp>
 #include "hw_checked_write.h"
 
 #include "../hw_level_bake.h"
@@ -19,12 +21,29 @@ String HewnExportPlugin::_get_name() const {
 	return "Hewn";
 }
 
+Ref<Resource> HewnExportPlugin::_customize_resource(const Ref<Resource> &resource, const String &) {
+	Ref<HewnLayeredTexture> output = resource;
+	if (output.is_null()) {
+		return {};
+	}
+	Ref<Image> image = output->_get_image();
+	if (image.is_null()) {
+		return {};
+	}
+	image->generate_mipmaps();
+	Ref<PortableCompressedTexture2D> texture;
+	texture.instantiate();
+	texture->set_keep_compressed_buffer(true);
+	texture->create_from_image(image, PortableCompressedTexture2D::COMPRESSION_MODE_LOSSLESS);
+	return texture;
+}
+
 bool HewnExportPlugin::_begin_customize_scenes(const Ref<EditorExportPlatform> &p_platform, const PackedStringArray &p_features) const {
 	return true;
 }
 
 uint64_t HewnExportPlugin::_get_customization_configuration_hash() const {
-	return 0x4865776e03ull ^ (uint64_t)UtilityFunctions::var_to_str(HewnLevel::project_bake_options()).hash(); // (changes when what the conversion does changes)
+	return 0x4865776e04ull ^ (uint64_t)UtilityFunctions::var_to_str(HewnLevel::project_bake_options()).hash(); // (changes when what the conversion does changes)
 }
 
 // Only scenes that have Hewn nodes change. The scene is put in a world of its own for a moment: the cutters cut

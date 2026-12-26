@@ -21,6 +21,7 @@
 
 #ifdef TOOLS_ENABLED
 #include "editor/hw_editor_register.h"
+#include "editor/hw_layers.h"
 #endif
 
 using namespace godot;
@@ -53,6 +54,10 @@ static void initialize_hewn(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(HewnCurve3D);
 		GDREGISTER_CLASS(HewnBuildingFloor);
 		GDREGISTER_CLASS(HewnBuilding3D);
+#ifdef TOOLS_ENABLED
+		GDREGISTER_CLASS(HewnTextureSet);
+		GDREGISTER_CLASS(HewnLayeredTexture);
+#endif
 	}
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {

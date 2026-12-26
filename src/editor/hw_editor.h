@@ -104,6 +104,7 @@ class HewnBuilding3D;
 
 class HewnEditorPlugin;
 class HewnTextureBrowser;
+class HewnLayersDock;
 class HewnPrefabBrowser;
 
 // ------------------------------------------------------------------ gizmo
@@ -461,6 +462,8 @@ protected:
 
 public:
 	String _get_name() const override;
+	bool _begin_customize_resources(const Ref<EditorExportPlatform> &, const PackedStringArray &) const override { return true; }
+	Ref<Resource> _customize_resource(const Ref<Resource> &resource, const String &path) override;
 	bool _begin_customize_scenes(const Ref<EditorExportPlatform> &p_platform, const PackedStringArray &p_features) const override;
 	uint64_t _get_customization_configuration_hash() const override;
 	Node *_customize_scene(Node *p_scene, const String &p_path) override;
@@ -1173,6 +1176,7 @@ bool hw_obj_has_picture(Node *p_node);
 struct HwPaintTexture {
 	String source_hash; // The on-disk revision from which edits started.
 	uint64_t generation = 0; // Older undo tiles cannot be applied to an externally replaced file.
+	bool layered = false;
 	bool detail = false;
 	Ref<Texture2D> texture; // (the file's texture: its RID shows the painting)
 	String path;
@@ -1217,6 +1221,7 @@ class HewnEditorPlugin : public EditorPlugin {
 	friend class HewnDock;
 	friend class HewnPrefabBrowser;
 	friend class HewnTextureBrowser;
+	friend class HewnLayersDock;
 
 public:
 	enum Mode {
@@ -1314,6 +1319,7 @@ private:
 	EditorDock *uv_dock = nullptr;
 	EditorDock *hotspot_dock = nullptr; // the atlas editor (cells cut on the image), at the bottom
 	HewnTextureBrowser *texture_dock = nullptr;
+	HewnLayersDock *layers_dock = nullptr;
 	bool uv_lock = false; // UV lock: moved faces keep their UVs (the Material tab)
 	std::vector<std::vector<Vector3>> overlap_same, overlap_opposite; // (world polygons)
 	int overlap_count = 0;

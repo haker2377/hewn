@@ -2,6 +2,7 @@
 // what it draws over the view (the stencil, the brush), its header (what is painted, the brush, the pen, the
 // stamp, the stencil) and its menu.
 #include "hw_editor.h"
+#include "hw_layers.h"
 #include "hw_normal_brush.h"
 #include "hw_picture_file.h"
 #include <godot_cpp/classes/editor_settings.hpp>
@@ -285,6 +286,10 @@ int32_t HewnEditorPlugin::_tp_input(Camera3D *p_cam, const Ref<InputEvent> &p_ev
 			return AFTER_GUI_INPUT_STOP;
 		}
 		const bool paint = tp_tool != 4 && !ctrl;
+		if (paint && tp_tool == 6 && layers_dock->editing_mask()) {
+			EditorInterface::get_singleton()->get_editor_toaster()->push_toast(T("Use the color brush to paint a mask"));
+			return AFTER_GUI_INPUT_STOP;
+		}
 		if (paint && tp_tool == 6 && dock->tp_normal_mode->get_selected() == HewnDock::TN_STAMP) {
 			_tp_load_stamp();
 			if (!tp_stamp_w) {
@@ -503,7 +508,7 @@ void HewnEditorPlugin::tp_menu(int p_id) {
 				}
 				done.push_back(ps.target);
 				HwPaintTexture &t = tp_tex[ps.target];
-				if (t.source_hash.is_empty() || !paint_in_place(t.path, dock->tp_mask)) {
+				if (!t.layered && (t.source_hash.is_empty() || !paint_in_place(t.path, dock->tp_mask))) {
 					continue;
 				}
 				const int tx = (t.w + 63) / 64, ty = (t.h + 63) / 64;
@@ -519,7 +524,7 @@ void HewnEditorPlugin::tp_menu(int p_id) {
 						if (p_id == 1) {
 							t.px[i + k] = (uint8_t)CLAMP((int)std::lround(col[k] * 255.0f), 0, 255);
 						} else if (!detail) {
-							t.px[i + k] = t.orig[i + k];
+							t.px[i + k] = t.layered ? 0 : t.orig[i + k];
 						} else if (k == 3) {
 							t.px[i + k] = 0;
 						}

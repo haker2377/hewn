@@ -2,6 +2,7 @@
 // Hewn editor - the plugin: its life, the edited mesh and its modes, the editor settings.
 
 #include "hw_plugin_impl.h"
+#include "hw_layers.h"
 
 
 // ------------------------------------------------------------------ lifecycle
@@ -42,6 +43,10 @@ void HewnEditorPlugin::_notification(int p_what) {
 		texture_dock = memnew(HewnTextureBrowser);
 		texture_dock->setup(this);
 		add_dock(texture_dock);
+		layers_dock = memnew(HewnLayersDock);
+		layers_dock->setup(this);
+		add_dock(layers_dock);
+		layers_dock->close();
 
 		prefab_dock = memnew(HewnPrefabBrowser);
 		prefab_dock->setup(this);
@@ -252,6 +257,9 @@ void HewnEditorPlugin::_notification(int p_what) {
 		remove_dock(hotspot_dock); // (first: its canvas points at the dock)
 		memdelete(hotspot_dock);
 		hotspot_dock = nullptr;
+		remove_dock(layers_dock);
+		memdelete(layers_dock);
+		layers_dock = nullptr;
 		remove_dock(dock);
 		memdelete(dock);
 		dock = nullptr;

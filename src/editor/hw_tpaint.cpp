@@ -4,6 +4,7 @@
 // change the size and the strength. A stroke is one undo step (the 64x64 tiles it changed); the files are written
 // when the scene is saved and when the mode is left.
 #include "hw_editor.h"
+#include "hw_layers.h"
 #include "hw_normal_brush.h"
 #include "hw_generated_files.h"
 #include "hw_picture_file.h"
@@ -368,6 +369,7 @@ void HewnDock::_tp_slots() {
 	for (int i = 0; i < uniforms.size(); ++i) {
 		add(uniforms[i], uniforms[i].get_slice("/", 1));
 	}
+	if (old.begins_with("@custom/")) add(old,old.get_file());
 	if (tp_into->get_item_count() == 0) {
 		add("", T("No 2D textures"));
 	}
@@ -438,6 +440,8 @@ bool HewnEditorPlugin::enter_tpaint() {
 		dock->_tp_slots();
 		dock->show_paint_bar(true);
 		dock->refresh();
+		layers_dock->open();
+		layers_dock->make_visible();
 	}
 	_tp_prepare(false);
 	update_overlays();
@@ -461,6 +465,7 @@ void HewnEditorPlugin::exit_tpaint(bool p_reselect) {
 	}
 	// the pictures written; the files' own textures shown again (with their mipmaps)
 	tp_save_all();
+	if (layers_dock) layers_dock->leave();
 	PackedStringArray shown;
 	for (HwPaintTexture &t : tp_tex) {
 		if (t.texture.is_valid() && !t.path.is_empty() && FileAccess::file_exists(t.path)) {
@@ -534,6 +539,7 @@ uint64_t HewnEditorPlugin::_tp_target_key(MeshInstance3D *p_mesh) const {
 	auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
 	mix(Variant(p_mesh->get_global_transform()).hash());
 	mix(prop.hash());
+	if (layers_dock && layers_dock->active.is_valid()) mix(layers_dock->active->version);
 	mix(choice);
 	for (int s = 0; s < mesh->get_surface_count(); s++) {
 		const Ref<Material> mat = p_mesh->get_active_material(s);
@@ -547,7 +553,7 @@ uint64_t HewnEditorPlugin::_tp_target_key(MeshInstance3D *p_mesh) const {
 		if (sm.is_valid() && sm->get_shader().is_valid()) {
 			mix(sm->get_shader()->get_instance_id());
 		}
-		if (prop.is_empty() || prop.begins_with("shader_parameter/") != sm.is_valid()) {
+		if (prop.is_empty() || prop.begins_with("@custom/") || prop.begins_with("shader_parameter/") != sm.is_valid()) {
 			continue;
 		}
 		const Variant value = mat->get(prop);
@@ -573,6 +579,7 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 		return false;
 	}
 	HewnMesh3D *hn = Object::cast_to<HewnMesh3D>(mi);
+	layers_dock->sync();
 	const String prop = dock->_tp_property();
 	const int choice = dock->tp_uv->get_selected();
 	const bool albedo = prop == "albedo_texture";
@@ -582,7 +589,12 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 	bool created = false;
 	Ref<Material> prepared;
 	tp_first_target = -1;
-	if (p_setup) {
+	const bool layered = layers_dock->active.is_valid();
+	if (layered && p_setup && (p_new || !layers_dock->writable() || (p_surface >= 0 && !layers_dock->matches(p_surface)))) {
+		toast(T("Select an unlocked paint layer or a mask on this material"), true);
+		return false;
+	}
+	if (p_setup && !layered) {
 		Ref<Mesh> mesh = mi->get_mesh();
 		if (p_surface >= mesh->get_surface_count()) {
 			return false;
@@ -649,6 +661,9 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 			Ref<Texture2D> tex;
 			if (m.is_valid() && !hewn_default) {
 				tex = m->get(prop);
+			}
+			if (Ref<HewnLayeredTexture>(tex).is_valid()) {
+				continue;
 			}
 			const bool replace = p_new || tex.is_null() || !paint_in_place(tex->get_path(), _tp_write_mask());
 			String feature;
@@ -830,13 +845,29 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 	const uint64_t key = _tp_target_key(mi);
 	if (key == tp_surf_key && !tp_surf.empty() && !p_new) {
 		if (p_surface >= 0) {
-			return p_surface < (int)tp_surf.size() && (!p_setup || prepared.is_valid()) && tp_surf[p_surface].target >= 0;
+			return p_surface < (int)tp_surf.size() && (!p_setup || layered || prepared.is_valid()) && tp_surf[p_surface].target >= 0;
 		}
 		return std::any_of(tp_surf.begin(), tp_surf.end(), [](const HwPaintSurface &ps) { return ps.target >= 0; });
 	}
 	tp_surf_key = key;
 	_tp_grid_clear();
 	tp_surf.clear();
+	int layer_index = -1;
+	for (int i = 0; i < (int)tp_tex.size(); ++i) {
+		if (tp_tex[i].layered) {
+			layer_index = i;
+			tp_tex[i].release();
+			break;
+		}
+	}
+	if (layered) {
+		if (layer_index < 0) {
+			layer_index = (int)tp_tex.size();
+			tp_tex.emplace_back();
+			tp_tex.back().layered = true;
+		}
+		if (!layers_dock->load(tp_tex[layer_index])) return false;
+	}
 	Ref<Mesh> mesh = mi->get_mesh();
 	const Transform3D g = mi->get_global_transform();
 	const Basis nb = g.basis.inverse().transposed();
@@ -868,48 +899,52 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 		Ref<BaseMaterial3D> bm = material;
 		const bool uvch = second_uv(bm, prop, choice);
 		ps.uv2 = uvch;
-		if (material.is_null() || !accepts_slot(material, prop) ||
+		if (material.is_null() || (layered ? !layers_dock->matches(s) : !accepts_slot(material, prop)) ||
 				(bm.is_valid() && bm->get_flag(uvch ? BaseMaterial3D::FLAG_UV2_USE_TRIPLANAR : BaseMaterial3D::FLAG_UV1_USE_TRIPLANAR))) {
 			tp_surf.push_back(std::move(ps));
 			continue;
 		}
-		Ref<Texture2D> tex = material->get(prop);
-		if (tex.is_null()) {
-			tp_surf.push_back(std::move(ps));
-			continue;
-		}
-		// One pixel buffer per file, including when multiple materials or slots share it.
-		const String path = tex->get_path();
-		const bool writable = writable_picture(path);
-		int ti = 0;
-		for (; ti < (int)tp_tex.size(); ++ti) {
-			if (tp_tex[ti].texture == tex || (writable && tp_tex[ti].path == path)) {
-				break;
-			}
-		}
-		if (ti == (int)tp_tex.size()) {
-			tp_tex.emplace_back();
-		}
-		HwPaintTexture &t = tp_tex[ti];
-		t.texture = tex;
-		t.detail = prop == "detail_albedo";
-		if (t.unsaved) {
-			t.dirty = true;
-		}
-		if (t.px.empty()) {
-			t.path = path;
-			const String hash = writable && FileAccess::file_exists(path) ? FileAccess::get_sha256(path) : String();
-			if (hash != t.source_hash) {
-				++t.generation;
-				t.source_hash = hash;
-			}
-			if (!read_picture(t)) {
-				t.px.clear();
+		int ti = layered ? layer_index : -1;
+		if (!layered) {
+			Ref<Texture2D> tex = material->get(prop);
+			if (tex.is_null() || Ref<HewnLayeredTexture>(tex).is_valid()) {
 				tp_surf.push_back(std::move(ps));
 				continue;
 			}
-			t.orig = t.px;
+			// One pixel buffer per file, including when multiple materials or slots share it.
+			const String path = tex->get_path();
+			const bool writable = writable_picture(path);
+			ti = 0;
+			for (; ti < (int)tp_tex.size(); ++ti) {
+				if (tp_tex[ti].texture == tex || (writable && tp_tex[ti].path == path)) {
+					break;
+				}
+			}
+			if (ti == (int)tp_tex.size()) {
+				tp_tex.emplace_back();
+			}
+			HwPaintTexture &t = tp_tex[ti];
+			t.texture = tex;
+			t.detail = prop == "detail_albedo";
+			if (t.unsaved) {
+				t.dirty = true;
+			}
+			if (t.px.empty()) {
+				t.path = path;
+				const String hash = writable && FileAccess::file_exists(path) ? FileAccess::get_sha256(path) : String();
+				if (hash != t.source_hash) {
+					++t.generation;
+					t.source_hash = hash;
+				}
+				if (!read_picture(t)) {
+					t.px.clear();
+					tp_surf.push_back(std::move(ps));
+					continue;
+				}
+				t.orig = t.px;
+			}
 		}
+		HwPaintTexture &t = tp_tex[ti];
 		ps.target = ti;
 		const PackedVector3Array n = arr.size() > Mesh::ARRAY_NORMAL ? PackedVector3Array(arr[Mesh::ARRAY_NORMAL]) : PackedVector3Array();
 		const PackedVector2Array uv = arr[uvch == 1 ? Mesh::ARRAY_TEX_UV2 : Mesh::ARRAY_TEX_UV];
@@ -928,7 +963,7 @@ bool HewnEditorPlugin::_tp_prepare(bool p_setup, bool p_new, int p_surface) {
 			ps.nrm[i] = n.size() == v.size() ? nb.xform(n[i]).normalized() : Vector3();
 			ps.uv[i] = Vector2((uv[i].x * sc.x + of.x) * t.w, (uv[i].y * sc.y + of.y) * t.h);
 		}
-		if (p_surface < 0 || (!p_setup ? s == p_surface : material == prepared)) {
+		if (p_surface < 0 || (!p_setup || layered ? s == p_surface : material == prepared)) {
 			any_target = true;
 			if (created && !p_new && p_surface >= 0) {
 				tp_first_target = ti;
@@ -1311,7 +1346,7 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 	}
 	_tp_load_stamp();
 	const bool stamped = tp_stamp_w > 0;
-	const int normal = tp_tool == 6 ? d->tp_normal_mode->get_selected() : -1;
+	const int normal = tp_tool == 6 && !layers_dock->editing_mask() ? d->tp_normal_mode->get_selected() : -1;
 	if ((normal == HewnDock::TN_MOTION && p_dir.is_zero_approx()) || (normal == HewnDock::TN_STAMP && !stamped)) {
 		return;
 	}
@@ -1361,7 +1396,7 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 			continue;
 		}
 		HwPaintTexture &tx = tp_tex[ps.target];
-		if (tx.px.empty() || !paint_in_place(tx.path, channels)) {
+		if (tx.px.empty() || (!tx.layered && !paint_in_place(tx.path, channels))) {
 			continue;
 		}
 		const int W = tx.w, H = tx.h;
@@ -1580,6 +1615,7 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 							goal = hw_normal::unit(hw_normal::combine(n, frame.project(xy.rotated(angle), xy.length(), stamp.z)));
 						}
 						hw_normal::write(dst, n.lerp(goal, acc));
+						if (tx.layered && tx.detail) dst[3] = MAX(base[3], (uint8_t)std::lround(255.f * acc));
 						tx.dirty = tx.unsaved = true;
 						continue;
 					}
@@ -1595,7 +1631,7 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 						} else {
 							const uint8_t *o = &tx.orig[((size_t)Y * W + X) * 4];
 							for (int k = 0; k < 4; k++) {
-								out[k] = bc[k] + (o[k] / 255.0f - bc[k]) * acc; // (back to the picture as it was loaded)
+								out[k] = bc[k] + ((tx.layered ? 0.f : o[k] / 255.0f) - bc[k]) * acc; // (back to the picture as it was loaded)
 							}
 						}
 					} else {
@@ -1677,11 +1713,12 @@ void HewnEditorPlugin::_tp_dab_view(const Vector2 &p_pos, float p_pressure, cons
 				const float gradient = Math::sqrt(dx * dx + dy * dy);
 				const float angle = max_angle * MIN(gradient * sample.radius * slope_scale, MIN(sample.strength, 1.f));
 				if (angle == 0.f || gradient == 0.f) {
-					memcpy(dst, base, 3);
+					memcpy(dst, base, tx.layered ? 4 : 3);
 				} else {
 					const float scale = Math::sin(angle) / gradient;
 					const Vector3 delta(scale * dx, scale * dy, Math::cos(angle));
 					hw_normal::write(dst, hw_normal::combine(hw_normal::decode(base), delta));
+					if (tx.layered && tx.detail) dst[3] = 255;
 				}
 			}
 		}
@@ -1765,6 +1802,12 @@ void HewnEditorPlugin::_tp_stroke_end() {
 	tp_painting = false;
 	tp_views.clear();
 	if (tp_stroke.empty()) {
+		return;
+	}
+	auto &target = tp_tex[tp_stroke.begin()->first.first];
+	if (target.layered) {
+		layers_dock->update_paint(target, true);
+		tp_stroke.clear();
 		return;
 	}
 	std::map<int, Ref<HewnPaintUndo>> by_tex;
@@ -1948,7 +1991,7 @@ void HewnEditorPlugin::_tp_fill_view(Camera3D *p_cam, const Vector2 &p_pos, cons
 	}
 	const HwPaintSurface &ps = tp_surf[si];
 	HwPaintTexture &tx = tp_tex[ps.target];
-	if (!paint_in_place(tx.path, dock->tp_mask)) {
+	if (!tx.layered && !paint_in_place(tx.path, dock->tp_mask)) {
 		return;
 	}
 	const int nt = (int)ps.idx.size() / 3;
@@ -2199,7 +2242,7 @@ void HewnEditorPlugin::_tp_pencil(Camera3D *p_cam, const Vector2 &p_at) {
 
 void HewnEditorPlugin::_tp_pencil_cell(int si, const Vector2 &cell, const Vector3 &direction) {
 	const int id = tp_surf[si].target;
-	if ((tp_first_target >= 0 && id != tp_first_target) || !paint_in_place(tp_tex[id].path, _tp_write_mask())) {
+	if ((tp_first_target >= 0 && id != tp_first_target) || (!tp_tex[id].layered && !paint_in_place(tp_tex[id].path, _tp_write_mask()))) {
 		return;
 	}
 	HwPaintTexture &t = tp_tex[id];
@@ -2209,6 +2252,7 @@ void HewnEditorPlugin::_tp_pencil_cell(int si, const Vector2 &cell, const Vector
 	_tp_tile(id, (y / TILE) * ((t.w + TILE - 1) / TILE) + x / TILE);
 	if (tp_tool == 6) {
 		hw_normal::write(pixel, direction);
+		if (t.layered && t.detail) pixel[3] = 255;
 		t.dirty = t.unsaved = true;
 		return;
 	}
@@ -2242,6 +2286,10 @@ bool HewnEditorPlugin::_tp_pick(Camera3D *p_cam, const Vector2 &p_pos, bool p_se
 void HewnEditorPlugin::_tp_show(int p_tex) {
 	HwPaintTexture &t = tp_tex[p_tex];
 	t.dirty = false;
+	if (t.layered) {
+		if (tp_painting) layers_dock->update_paint(t, false);
+		return;
+	}
 	if (t.texture.is_null() || t.px.empty()) {
 		return;
 	}
@@ -2267,7 +2315,7 @@ void HewnEditorPlugin::_tp_flush() {
 
 bool HewnEditorPlugin::_tp_save(int p_tex) {
 	HwPaintTexture &t = tp_tex[p_tex];
-	if (!t.unsaved || t.px.empty()) {
+	if (t.layered || !t.unsaved || t.px.empty()) {
 		return true;
 	}
 	if (!writable_picture(t.path)) {
@@ -2426,6 +2474,7 @@ String HewnEditorPlugin::tp_status() const {
 		s += String("  ") + T("New or paint to create a texture");
 	} else {
 		const HwPaintTexture &t = tp_tex[seen[0]];
+		if (t.layered) return s + "  " + (layers_dock->editing_mask() ? T("Mask") : T("Layers"));
 		s += vformat("  %s %dx%d", t.path.get_file(), t.w, t.h);
 		if (seen.size() > 1) {
 			s += vformat(T(" (+%d more)"), (int)seen.size() - 1);

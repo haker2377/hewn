@@ -1358,9 +1358,9 @@ func _test_texture_fill(scene: Node) -> void:
 	m.owner = scene
 	await select_node(m)
 	m.global_basis = cam.global_basis
-	var pos := cam.unproject_position(m.to_global(Vector3(-0.4,0.4,0)))
 	base.find_child("InteractionMode", true, false).get_popup().id_pressed.emit(5)
 	await frames(3)
+	var pos := cam.unproject_position(m.to_global(Vector3(-0.4,0.4,0)))
 	var radius := base.find_child("TPRadius", true, false)
 	var strength := base.find_child("TPStrength", true, false)
 	var r: float = radius.get_value()
@@ -1711,9 +1711,9 @@ func _test_shared_paint(scene: Node) -> void:
 	await select_node(m)
 	await frames(3)
 	var face := visible_face(m)
-	var pos := sp(m, m.get_face_center(face))
 	base.find_child("InteractionMode", true, false).get_popup().id_pressed.emit(5)
 	await frames(3)
+	var pos := sp(m, m.get_face_center(face))
 	var width := base.find_child("TPWidth", true, false)
 	var height := base.find_child("TPHeight", true, false)
 	var original_size := Vector2(width.get_value(), height.get_value())
@@ -1769,6 +1769,120 @@ func _test_shared_paint(scene: Node) -> void:
 			DirAccess.remove_absolute(ProjectSettings.globalize_path("res://tests/" + f))
 	EditorInterface.get_resource_filesystem().scan()
 	await frames(5)
+
+
+func _test_layers(scene: Node) -> void:
+	var base := EditorInterface.get_base_control()
+	var mesh := HewnMesh3D.new()
+	scene.add_child(mesh)
+	mesh.owner = scene
+	mesh.shape = 1
+	var original := StandardMaterial3D.new()
+	original.albedo_color = Color.BLUE
+	original.roughness = 0.25
+	mesh.apply_material(original)
+	await select_node(mesh)
+	await frames(4)
+	base.find_child("InteractionMode", true, false).get_popup().id_pressed.emit(5)
+	await frames(4)
+	var ui := base.find_child("HewnLayers", true, false)
+	ui.find_child("CreateLayers", true, false).pressed.emit()
+	var dlg := ui.find_child("LayerDialog", true, false) as ConfirmationDialog
+	dlg.find_child("LayerWidth", true, false).value = 72
+	dlg.find_child("LayerHeight", true, false).value = 35
+	for cb in dlg.find_children("Channel*", "CheckBox", true, false):
+		cb.button_pressed = cb.text in ["Albedo", "Roughness"]
+	dlg.hide()
+	dlg.confirmed.emit()
+	await frames(5)
+	var mat := mesh.get_active_material(0) as StandardMaterial3D
+	check(mat != original and original.albedo_texture == null, "layers: isolate material")
+	if mat.albedo_texture and mat.roughness_texture:
+		var a := mat.albedo_texture
+		var b := mat.roughness_texture
+		check(a.get("texture_set") == b.get("texture_set") and a.get_image().get_size() == Vector2i(72,35), "layers: shared stack")
+		var before := a.get_image().get_data()
+		var old_rough := b.get_image().get_data()
+		ui.find_child("LayerFill",true,false).pressed.emit()
+		await frames(4)
+		check(a.get_image().get_data() != before and b.get_image().get_data() != old_rough, "layers: fill")
+		var target := base.find_child("TPInto", true, false) as OptionButton
+		for i in target.item_count:
+			if target.get_item_metadata(i) == "roughness_texture":
+				target.select(i)
+				target.item_selected.emit(i)
+				break
+		await frames(3)
+		var scalar := ui.find_child("LayerScalar", true, false) as SpinBox
+		if scalar:
+			scalar.value = 0.5
+			await frames(4)
+			check(absf(b.get_image().get_pixel(0,0).r - 0.5) < 0.01 and a.get_image().get_data() != before, "layers: scalar channel")
+		else:
+			check(false, "layers: scalar channel")
+		for i in target.item_count:
+			if target.get_item_metadata(i) == "albedo_texture":
+				target.select(i)
+				target.item_selected.emit(i)
+				break
+		await frames(3)
+		ui.find_child("LayerBlack",true,false).pressed.emit()
+		await frames(4)
+		check(a.get_image().get_data() == before and b.get_image().get_data() == old_rough, "layers: black mask")
+		var brush := base.find_child("TPColor",true,false) as ColorPickerButton
+		var old := brush.color
+		brush.color = Color.WHITE
+		base.find_child("Tool40",true,false).pressed.emit()
+		await click(sp(mesh, mesh.get_face_center(visible_face(mesh))))
+		await frames(4)
+		var painted := a.get_image().get_data()
+		check(painted != before and b.get_image().get_data() != old_rough, "layers: paint shared mask")
+		await undo(mesh)
+		check(a.get_image().get_data() == before and b.get_image().get_data() == old_rough, "layers: undo")
+		var ur := EditorInterface.get_editor_undo_redo()
+		ur.get_history_undo_redo(ur.get_object_history_id(mesh)).redo()
+		await frames(3)
+		check(a.get_image().get_data() == painted, "layers: redo")
+		var path := "user://layers_%d.res" % Time.get_ticks_usec()
+		if ResourceSaver.save(mat,path) == OK:
+			var loaded := ResourceLoader.load(path,"",ResourceLoader.CACHE_MODE_IGNORE_DEEP) as StandardMaterial3D
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+			check(loaded != null and loaded.albedo_texture.get_image().get_data() == painted and loaded.albedo_texture.get("texture_set") == loaded.roughness_texture.get("texture_set"), "layers: reopen material")
+		else:
+			check(false, "layers: save")
+		ui.find_child("LayerGroup",true,false).pressed.emit()
+		await frames(3)
+		ui.find_child("LayerFill",true,false).pressed.emit()
+		await frames(3)
+		var src := GradientTexture1D.new()
+		src.gradient = Gradient.new()
+		src.gradient.colors = PackedColorArray([Color.GREEN, Color.GREEN])
+		var picker := ui.find_child("LayerSource",true,false)
+		picker.resource_changed.emit(src)
+		await frames(5)
+		check(a.get_image().get_pixel(0,0).g > 0.99 and a.get_image().get_pixel(0,0).b < 0.01, "layers: static fill source")
+		var tree := ui.find_child("LayerTree", true, false) as Tree
+		tree.get_root().get_first_child().select(1)
+		await frames(2)
+		ui.find_child("LayerBlack",true,false).pressed.emit()
+		await frames(4)
+		check(a.get_image().get_data() == painted, "layers: mask on group")
+		ui.find_child("LayerDelete",true,false).pressed.emit()
+		await frames(4)
+		check(a.get("texture_set").data.layers.size() == 3 and a.get_image().get_data() == painted, "layers: remove group with children")
+		ui.find_child("LayerMerge",true,false).pressed.emit()
+		await frames(4)
+		check(a.get("texture_set").data.layers.size() == 2 and a.get_image().get_data() == painted, "layers: merge down")
+		await undo(mesh)
+		check(a.get("texture_set").data.layers.size() == 3, "layers: undo merge")
+		brush.color = old
+		base.find_child("Tool30",true,false).pressed.emit()
+	else:
+		check(false, "layers: assign channels")
+	await key(KEY_TAB)
+	EditorInterface.get_selection().clear()
+	mesh.queue_free()
+	await frames(4)
 
 
 func _test_paint_targets(scene: Node) -> void:
@@ -2031,9 +2145,9 @@ func _test_paint_materials(scene: Node) -> void:
 	var face := visible_face(m)
 	m.apply_material(b, PackedInt32Array([face]))
 	await frames(3)
-	var pos := sp(m, m.get_face_center(face))
 	base.find_child("InteractionMode", true, false).get_popup().id_pressed.emit(5)
 	await frames(3)
+	var pos := sp(m, m.get_face_center(face))
 	var create: Button = base.find_child("TPNew", true, false)
 	base.find_child("TPWidth", true, false).set_value(32)
 	base.find_child("TPHeight", true, false).set_value(24)
@@ -9957,6 +10071,7 @@ func _run() -> void:
 	await _test_texture_fill(scene)
 	await _test_paint_symmetry(scene)
 	await _test_paint_targets(scene)
+	await _test_layers(scene)
 	await _r89(scene)
 	await select_node(r49_m)
 	# Shift+Alt on a selected loop: it goes again
