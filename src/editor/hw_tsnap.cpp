@@ -269,7 +269,7 @@ void HewnEditorPlugin::start_tsnap(Camera3D *p_cam) {
 		}
 	}
 	const hewn::Face &F0 = m.faces[n->selection.faces.back()];
-	ts.k = tile_scale(n, F0) * F0.uvp.scale.abs();
+	ts.k = tile_scale(n, F0) * F0.uvp.scale.abs() * m.tile_density(F0.material);
 	if (F0.manual_uv && F0.uv.size() == F0.v.size() && F0.size() >= 3) {
 		// the tiles per meter of its own UVs: the map from the
 		// face's plane to its UVs, the length of each row

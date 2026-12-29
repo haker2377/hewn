@@ -1920,7 +1920,7 @@ void HewnEditorPlugin::uv_tool(const String &p_kind) {
 			}
 			hewn::Face &F = m.faces[f];
 			F.manual_uv = false;
-			// the material's own tiling (pixels per meter): one tile is 1 / uv1_scale in face UVs
+			// the material's own tiling: one tile is 1 / uv1_scale in face UVs
 			Vector2 ms(1, 1);
 			Ref<BaseMaterial3D> bm = n->get_material_for_slot(F.material);
 			if (bm.is_valid()) {

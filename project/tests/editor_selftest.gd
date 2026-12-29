@@ -5703,12 +5703,16 @@ func _run() -> void:
 	if r20_tb and r20_c is HewnMesh3D:
 		r20_c.visible = true
 		await select_node(r20_c)
+		var r20_initial: PackedVector2Array = r20_c.get_face_uvs(0)
 		r20_tb.click_image(r20_tex_path)
 		await frames(2)
 		var r20_tm: StandardMaterial3D = r20_c.get_materials()[r20_c.get_face_material(0)] if r20_c.get_materials().size() > 0 else null
 		check(r20_tm != null and r20_tm.albedo_texture != null and r20_tm.albedo_texture.resource_path == r20_tex_path, "the clicked texture is on all faces (%s)" % r20_tm)
 		check(r20_tm != null and r20_tm.resource_path.begins_with("res://materials/"), "its material is saved in the materials folder (%s)" % (r20_tm.resource_path if r20_tm else ""))
-		check(r20_tm != null and r20_tm.uv1_scale.is_equal_approx(Vector3(8, 8, 1)), "128 px/m: a 16 px texture tiles 8 times a meter (%s)" % (r20_tm.uv1_scale if r20_tm else Vector3()))
+		var r20_ppm := (r20_tb.find_child("TextureDensity", true, false) as SpinBox).value
+		var r20_ratio := r20_ppm / 16.0 if r20_ppm > 0 else 1.0
+		var r20_scaled: PackedVector2Array = r20_c.get_face_uvs(0)
+		check(r20_tm != null and r20_tm.uv1_scale == Vector3.ONE and (r20_scaled[1] - r20_scaled[0]).is_equal_approx((r20_initial[1] - r20_initial[0]) * r20_ratio), "texture density scales automatic UVs and keeps the material transform")
 		var r20_tm_path: String = r20_tm.resource_path if r20_tm else ""
 		await undo(r20_c)
 		check(r20_c.get_materials().size() == 0 or r20_c.get_materials()[0] == null, "undo takes it off")

@@ -425,11 +425,39 @@ void HewnMesh3D::set_world_uv_all(float p_scale) {
 	rebuild();
 }
 
+namespace {
+// Only materials made with automatic UV density opt in. Older materials already
+// carry their tiling in UV1 Scale, which also affects their manual UVs.
+Ref<Material> density_source(const Ref<Material> &mat) {
+	if (mat.is_valid() && mat->has_meta("hewn_tiling_source")) {
+		return mat->get_meta("hewn_tiling_source");
+	}
+	return mat;
+}
+
+void update_density(hewn::Mesh &mesh, const TypedArray<Material> &materials, const std::vector<Ref<Material>> &extra = {}) {
+	mesh.uv_density.clear();
+	auto add = [&](int slot, const Ref<Material> &mat) {
+		const Ref<Material> source = density_source(mat);
+		if (source.is_null() || !source->has_meta("hw_auto_uv_scale")) return;
+		const Variant value = source->get_meta("hw_auto_uv_scale");
+		if (value.get_type() != Variant::VECTOR2) return;
+		const Vector2 scale = value;
+		if (!scale.is_finite() || scale.x <= 0 || scale.y <= 0) return;
+		mesh.uv_density.resize(slot + 1, Vector2(1, 1));
+		mesh.uv_density[slot] = scale;
+	};
+	for (int i = 0; i < materials.size(); ++i) add(i, materials[i]);
+	for (int i = 0; i < (int)extra.size(); ++i) add(materials.size() + i, extra[i]);
+}
+} // namespace
+
 void HewnMesh3D::center_auto_textures() {
 	if (shape == hewn::shapes::CUSTOM || data.faces.empty()) {
 		return;
 	}
 	std::vector<std::vector<Vector2>> uvs;
+	update_density(data, materials);
 	hewn::compute_uvs(data, Transform3D(), uvs);
 	struct G {
 		Vector2 mn = Vector2(1e30f, 1e30f), mx = Vector2(-1e30f, -1e30f);
@@ -1070,8 +1098,8 @@ void HewnMesh3D::set_hiding_faces(bool p_on) {
 	}
 }
 
-// The UV period of each slot's texture, for the world UV islands (see recenter_world_uvs). A material
-// changed later (its UV scale) builds again.
+// Automatic projection uses tiles per meter. World UV recentering also needs the
+// period of the material transform, independently of the projection density.
 void HewnMesh3D::_update_uv_periods() {
 	const Callable cb = callable_mp(this, &HewnMesh3D::_on_period_material_changed);
 	for (const Ref<Material> &m : period_materials) {
@@ -1081,16 +1109,33 @@ void HewnMesh3D::_update_uv_periods() {
 	}
 	period_materials.clear();
 	data.uv_period.clear();
-	if (!has_world_uv) {
+	update_density(data, materials);
+	if (!has_world_uv && data.uv_density.empty()) {
 		return;
 	}
-	int slots = 0;
-	for (const hewn::Face &f : data.faces) {
-		slots = MAX(slots, f.material + 1);
+	int slots = materials.size();
+	if (has_world_uv) {
+		for (const hewn::Face &f : data.faces) {
+			slots = MAX(slots, f.material + 1);
+		}
+		data.uv_period.resize(slots, Vector2(1, 1));
 	}
-	data.uv_period.resize(slots, Vector2(1, 1));
+	auto watch = [&](const Ref<Material> &m) {
+		if (m.is_valid() && !m->is_connected("changed", cb)) {
+			m->connect("changed", cb);
+			period_materials.push_back(m);
+		}
+	};
 	for (int s = 0; s < slots; s++) {
 		Ref<Material> m = get_material_for_slot(s);
+		const Ref<Material> source = density_source(m);
+		if (source.is_valid() && source->has_meta("hw_auto_uv_scale")) {
+			watch(source);
+		}
+		if (!has_world_uv) {
+			continue;
+		}
+		watch(m);
 		Ref<BaseMaterial3D> bm = m;
 		if (bm.is_valid()) {
 			const Vector3 sc = bm->get_uv1_scale();
@@ -1100,17 +1145,14 @@ void HewnMesh3D::_update_uv_periods() {
 		} else if (m.is_valid()) {
 			data.uv_period[s] = Vector2(); // (a shader of its own: its scale is unknown, nothing moved)
 		}
-		if (m.is_valid() && !m->is_connected("changed", cb)) {
-			m->connect("changed", cb);
-			period_materials.push_back(m);
-		}
 	}
 }
 
 void HewnMesh3D::_on_period_material_changed() {
-	std::vector<Vector2> old = data.uv_period;
+	const auto old = data.uv_period;
+	const auto old_density = data.uv_density;
 	_update_uv_periods();
-	if (data.uv_period != old) {
+	if (data.uv_period != old || data.uv_density != old_density) {
 		rebuild();
 	}
 }
@@ -1916,6 +1958,7 @@ hewn::Mesh HewnMesh3D::evaluated_mesh(bool *r_complete) const {
 	hewn::Mesh m = data;
 	if (csg_model) {
 		_apply_brushes(m);
+		update_density(m, materials, csg_materials);
 	}
 	for (int64_t i = 0; i < modifiers.size(); i++) {
 		Ref<HewnModifier> mod = modifiers[i];
@@ -1939,8 +1982,10 @@ hewn::Mesh HewnMesh3D::evaluated_mesh(bool *r_complete) const {
 			}
 		}
 	}
+	update_density(m, materials, csg_materials);
 	if (is_inside_tree() && (!HewnCutter3D::all.empty() || mesh_cutter_count > 0)) {
 		_apply_cutters(m); // (the non-destructive cuts last)
+		update_density(m, materials, csg_materials);
 	}
 	if (!data.weights.empty() && data.weights.size() == data.pos.size() && m.weights.size() != m.pos.size()) {
 		hewn::skin::fill_weights(m, data.pos, data.weights);
@@ -3935,7 +3980,7 @@ PackedVector2Array HewnMesh3D::get_face_uvs(int p_face) const {
 }
 
 namespace {
-// The material's tiling (pixels per meter): one texture tile is 1 / uv1_scale in face UVs.
+// The optional material transform applies after projection, including on manual UVs.
 Vector2 tile_of(const Ref<Material> &p_material) {
 	Ref<BaseMaterial3D> bm = p_material;
 	return bm.is_valid() ? Vector2(MAX(1e-6f, bm->get_uv1_scale().x), MAX(1e-6f, bm->get_uv1_scale().y)) : Vector2(1, 1);
@@ -4051,7 +4096,7 @@ bool HewnMesh3D::edit_uvs(const PackedInt32Array &p_faces, const String &p_op, c
 				const Vector2 cf = c / ms[i];
 				const float a = F.uvp.rotation * (float)(Math::PI / 180.0), phi = arg(0, 90) * (float)(Math::PI / 180.0);
 				auto r2 = [](const Vector2 &p, float ang) { return Vector2(p.x * std::cos(ang) - p.y * std::sin(ang), p.x * std::sin(ang) + p.y * std::cos(ang)); };
-				const Vector2 s = F.uvp.scale;
+				const Vector2 s = F.uvp.scale * data.tile_density(F.material);
 				const Vector2 d = cf - F.uvp.offset;
 				const Vector2 raw_c = r2(Vector2(std::fabs(s.x) > 1e-9f ? d.x / s.x : 0.0f, std::fabs(s.y) > 1e-9f ? d.y / s.y : 0.0f), -a);
 				const Vector2 q = r2(raw_c, a + phi);
@@ -4804,6 +4849,7 @@ void HewnMesh3D::center_pivot() {
 // their own projection groups and material periods.
 static void rebase_merge_uvs(hewn::Mesh &part, const Transform3D &xf, const hewn::Mesh &src, const Transform3D &src_xf, bool flip) {
 	part.uv_period = src.uv_period;
+	part.uv_density = src.uv_density;
 	std::vector<std::vector<Vector2>> before, projected;
 	hewn::compute_uvs(src, src_xf, before);
 	hewn::compute_uvs(part, xf, projected);

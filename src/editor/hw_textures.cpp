@@ -192,6 +192,7 @@ void HewnTextureBrowser::setup(HewnEditorPlugin *p_plugin) {
 	thumb_size->connect("value_changed", callable_mp(this, &HewnTextureBrowser::_on_thumb_size));
 	bar->add_child(thumb_size);
 	density = memnew(SpinBox);
+	density->set_name("TextureDensity");
 	HewnDragField::hook_spinbox(density);
 	density->set_min(0);
 	density->set_max(8192);
@@ -199,7 +200,7 @@ void HewnTextureBrowser::setup(HewnEditorPlugin *p_plugin) {
 	density->set_suffix("px/m");
 	density->set_custom_minimum_size(Vector2(110 * EditorInterface::get_singleton()->get_editor_scale(), 0)); // ("128 px/m" whole)
 	density->set_value(es.is_valid() ? (double)es->get_project_metadata("hewn", "pixels_per_meter", 128) : 128.0);
-	density->set_tooltip_text("Pixels per meter: at 128 a 256 px texture covers 2 m, so all textures have the same pixel size (0: one tile per meter). Changing it updates the materials made here");
+	density->set_tooltip_text("Automatic tiled UVs for new texture materials. At 128 px/m a 256 px texture covers 2 m. Zero gives one tile per meter. Manual UVs and older materials keep their scale.");
 	density->connect("value_changed", callable_mp(this, &HewnTextureBrowser::_on_density));
 	bar->add_child(density);
 	subfolders = memnew(CheckBox);
@@ -1142,6 +1143,7 @@ void HewnTextureBrowser::_template_changed(const Ref<Resource> &resource) {
 		const String path = hw_editor::unused_path(join_path(dir_path, "_default_material.tres"));
 		tpl = tpl->duplicate();
 		tpl->remove_meta(META_IMAGE);
+		tpl->remove_meta("hw_auto_uv_scale");
 		if (ResourceSaver::get_singleton()->save(tpl, path, ResourceSaver::FLAG_CHANGE_PATH) != OK) {
 			_creation_refresh();
 			set_status(T("Could not save the material template"));
@@ -1190,7 +1192,7 @@ float HewnTextureBrowser::pixels_per_meter() const {
 	return density ? (float)density->get_value() : 128.0f;
 }
 
-// Texel density: face UVs are in meters, the material scales them to its image size.
+// This factor belongs to the automatic projection. Leave the template's shader transform intact.
 void HewnTextureBrowser::_apply_density(const Ref<Material> &p_material) const {
 	Ref<BaseMaterial3D> m = p_material;
 	if (m.is_null()) {
@@ -1198,11 +1200,12 @@ void HewnTextureBrowser::_apply_density(const Ref<Material> &p_material) const {
 	}
 	Ref<Texture2D> tex = m->get_texture(BaseMaterial3D::TEXTURE_ALBEDO);
 	const float ppm = pixels_per_meter();
-	if (tex.is_null() || ppm <= 0.0f || tex->get_width() <= 0 || tex->get_height() <= 0) {
-		m->set_uv1_scale(Vector3(1, 1, 1));
-		return;
+	Vector2 scale(1, 1);
+	if (tex.is_valid() && ppm > 0.0f && tex->get_width() > 0 && tex->get_height() > 0) {
+		scale = Vector2(ppm / tex->get_width(), ppm / tex->get_height());
 	}
-	m->set_uv1_scale(Vector3(ppm / tex->get_width(), ppm / tex->get_height(), 1.0f));
+	m->set_meta("hw_auto_uv_scale", scale);
+	m->emit_changed();
 }
 
 void HewnTextureBrowser::_on_subfolders(bool p_on) {
@@ -1225,7 +1228,7 @@ void HewnTextureBrowser::_on_density(double p_value) {
 	if (es.is_valid() && settings_on()) {
 		es->set_project_metadata("hewn", "pixels_per_meter", p_value);
 	}
-	// the materials made for textures follow
+	// Earlier versions used UV1 Scale. Do not reinterpret those resources or user mappings.
 	const String mdir = material_dir();
 	if (!DirAccess::dir_exists_absolute(mdir)) {
 		return;
@@ -1234,14 +1237,15 @@ void HewnTextureBrowser::_on_density(double p_value) {
 	const PackedStringArray fs = DirAccess::get_files_at(mdir);
 	for (int64_t i = 0; i < fs.size(); i++) {
 		const String f = join_path(mdir, fs[i]);
-		if (f.get_extension() != "tres" || !_material_type(f)) {
+		if (f.get_extension() != "tres" || !_material_type(f) || !FileAccess::get_file_as_string(f).contains("metadata/hw_auto_uv_scale")) {
 			continue;
 		}
 		Ref<Material> m = ResourceLoader::get_singleton()->load(f);
-		if (m.is_valid() && m->has_meta(META_IMAGE)) {
+		if (m.is_valid() && m->has_meta(META_IMAGE) && m->has_meta("hw_auto_uv_scale") && m->is_class("BaseMaterial3D")) {
 			_apply_density(m);
-			ResourceSaver::get_singleton()->save(m, f);
-			n++;
+			if (ResourceSaver::get_singleton()->save(m, f) == OK) {
+				n++;
+			}
 		}
 	}
 	set_status(vformat(T("%d materials updated to %d px/m"), n, (int)p_value));

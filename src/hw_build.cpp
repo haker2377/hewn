@@ -270,6 +270,7 @@ void compute_uvs(const Mesh &m, const Transform3D &xf, std::vector<std::vector<V
 			}
 			center = Vector2(0.5f, 0.5f);
 		}
+		const Vector2 scale = P.fill == UV_FILL_TILE ? P.scale * m.tile_density(F.material) : P.scale;
 		const float a = P.rotation * (float)(godot::Math::PI / 180.0);
 		const float s = std::sin(a), co = std::cos(a);
 		for (Vector2 &p : r) {
@@ -284,7 +285,7 @@ void compute_uvs(const Mesh &m, const Transform3D &xf, std::vector<std::vector<V
 				q.y = 2.0f * center.y - q.y;
 			}
 			q = rot2(q - center, s, co);
-			q = Vector2(q.x * P.scale.x, q.y * P.scale.y) + center + P.offset;
+			q = q * scale + center + P.offset;
 			p = q;
 		}
 		out[f] = r;
@@ -352,7 +353,7 @@ static Vector2 raw_uv(const Mesh &m, const Face &F, const Transform3D &xf, const
 // Tiled faces: rotation and offset so that `F` maps `p0` -> `f0` and the direction p0 -> p1 to f1 - f0.
 static void place_uv(const Mesh &m, Face &F, const Transform3D &xf, const Vector3 &p0, const Vector3 &p1, const Vector2 &f0, const Vector2 &f1) {
 	const Vector2 r0 = raw_uv(m, F, xf, p0), r1 = raw_uv(m, F, xf, p1);
-	const Vector2 sc(std::fabs(F.uvp.scale.x) > 1e-6f ? F.uvp.scale.x : 1.0f, std::fabs(F.uvp.scale.y) > 1e-6f ? F.uvp.scale.y : 1.0f);
+	const Vector2 sc = Vector2(std::fabs(F.uvp.scale.x) > 1e-6f ? F.uvp.scale.x : 1.0f, std::fabs(F.uvp.scale.y) > 1e-6f ? F.uvp.scale.y : 1.0f) * m.tile_density(F.material);
 	const Vector2 g((f1 - f0).x / sc.x, (f1 - f0).y / sc.y);
 	const float a = std::atan2(g.y, g.x) - std::atan2((r1 - r0).y, (r1 - r0).x);
 	F.uvp.rotation = a * (float)(180.0 / godot::Math::PI);
@@ -575,7 +576,7 @@ void align_uv_to_edge(Mesh &m, int face, int a, int b, int side, const Transform
 	ang += side * (float)(godot::Math::PI * 0.5);
 	F.uvp.rotation = ang * (float)(180.0 / godot::Math::PI);
 	const Vector2 q = rot2(r0, std::sin(ang), std::cos(ang));
-	F.uvp.offset = -Vector2(q.x * F.uvp.scale.x, q.y * F.uvp.scale.y);
+	F.uvp.offset = -q * F.uvp.scale * m.tile_density(F.material);
 }
 
 void set_face_uvs(Mesh &m, int face, const Transform3D &xf, const std::vector<Vector2> &uv) {
@@ -645,7 +646,7 @@ void set_face_uvs(Mesh &m, int face, const Transform3D &xf, const std::vector<Ve
 	F.uvp.fill = UV_FILL_TILE;
 	F.uvp.swap = F.uvp.flip_u = F.uvp.flip_v = false;
 	F.uvp.rotation = ang * (float)(180.0 / godot::Math::PI);
-	F.uvp.scale = Vector2(sx, sy);
+	F.uvp.scale = Vector2(sx, sy) / m.tile_density(F.material);
 	F.uvp.offset = t;
 }
 

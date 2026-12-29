@@ -168,9 +168,10 @@ void HewnEditorPlugin::_spin_bend_uvs(hewn::Mesh &r_mesh, const std::vector<std:
 		const EdgeKey key(MIN(roots[0], roots[1]), MAX(roots[0], roots[1]));
 		Strip S = strips[key];
 		if (!S.found) {
-			S.uv_lo = Vector2(across[key.first] * F.uvp.scale.x, 0.0f);
-			S.uv_hi = Vector2(across[key.second] * F.uvp.scale.x, 0.0f);
-			S.along = Vector2(0.0f, F.uvp.scale.y);
+			const Vector2 scale = F.uvp.scale * r_mesh.tile_density(F.material);
+			S.uv_lo = Vector2(across[key.first] * scale.x, 0.0f);
+			S.uv_hi = Vector2(across[key.second] * scale.x, 0.0f);
+			S.along = Vector2(0.0f, scale.y);
 		}
 		F.uv.resize(F.v.size());
 		for (int i = 0; i < F.size(); i++) {

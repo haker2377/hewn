@@ -3188,8 +3188,7 @@ bool HewnEditorPlugin::_configure_shape_node(HewnMesh3D *p_node, bool p_preview)
 	return true;
 }
 
-// World space projection at the pixels per meter of the Create tab: the materials made in the Textures panel
-// show their image at its own pixels per meter (1 tile = 1 m there), so the faces scale by the ratio.
+// The Create tab scales world projection relative to the Textures panel's base density.
 float HewnEditorPlugin::_world_uv_scale() const {
 	const float ref = texture_dock && texture_dock->pixels_per_meter() > 0.0f ? texture_dock->pixels_per_meter() : 128.0f;
 	const float px = dock && dock->new_uv_pixels ? (float)dock->new_uv_pixels->get_value() : 128.0f;

@@ -1886,7 +1886,52 @@ func _test_locked_drag() -> void:
 
 
 # Texture tools (edit_uvs works in texture tiles).
+func _test_uv_density() -> void:
+	var m := make(1)
+	m.set_shape_param("width", 2.0)
+	var front := faces_facing(m, Vector3.BACK)[0]
+	var faces := PackedInt32Array([front])
+	var mat := StandardMaterial3D.new()
+	mat.set_meta("hw_auto_uv_scale", Vector2(0.5, 0.25))
+	m.apply_material(mat)
+	var bounds := m.get_uv_bounds(faces)
+	check(bounds.size.is_equal_approx(Vector2(1, 0.25)) and mat.uv1_scale == Vector3.ONE, "density: non-square image scales the projection")
+	m.edit_uvs(faces, "move", [0.2, 0.1])
+	var shifted := m.get_uv_bounds(faces)
+	check(shifted.position.is_equal_approx(bounds.position + Vector2(0.2, 0.1)) and shifted.size.is_equal_approx(bounds.size), "density: moving UVs does not scale twice")
+	m.edit_uvs(faces, "rotate", [90.0])
+	var rotated := m.get_uv_bounds(faces)
+	check(rotated.size.is_equal_approx(Vector2(0.5, 0.5)) and rotated.get_center().is_equal_approx(shifted.get_center()), "density: rotate around the same center")
+	m.set_world_uv_all(1.0)
+	check(m.get_uv_bounds(faces).size.is_equal_approx(bounds.size), "density: world projection")
+	var other := make(1)
+	other.apply_material(mat)
+	other.set_world_uv_all(2.0)
+	check(other.get_uv_bounds(faces).size.is_equal_approx(Vector2(1, 0.5)) and m.get_uv_bounds(faces).size.is_equal_approx(bounds.size), "density: independent objects share a material")
+	other.free()
+	var state := m.get_state()
+	state.face_flags[0] = 1
+	state.face_flags[1] = 1 << 8
+	state.face_flags[2] = 2 << 8
+	for i in 4:
+		state.face_uvs[i] = Vector2(i % 2, i / 2)
+	m.set_state(state)
+	var keep := [m.get_face_uvs(0), m.get_face_uvs(1), m.get_face_uvs(2)]
+	var before := m.get_uv_bounds([3])
+	mat.set_meta("hw_auto_uv_scale", Vector2(1, 0.5))
+	mat.emit_changed()
+	check(m.get_uv_bounds([3]).size.is_equal_approx(before.size * 2), "density: automatic UVs follow density changes")
+	check(keep == [m.get_face_uvs(0), m.get_face_uvs(1), m.get_face_uvs(2)], "density: manual, fit and stretch unchanged")
+	var legacy := StandardMaterial3D.new()
+	legacy.set_meta("hw_image", "res://old.png")
+	legacy.uv1_scale = Vector3(3, 5, 1)
+	m.apply_material(legacy)
+	check(m.get_uv_bounds([0]).size.is_equal_approx(Vector2(3,5)) and m.get_face_uvs(0) == keep[0], "density: legacy material scale is still applied once")
+	m.free()
+
+
 func _test_uv_tools() -> void:
+	_test_uv_density()
 	var m := make(1)
 	m.set_shape_param("width", 2.0)
 	var front := faces_facing(m, Vector3.BACK)[0]
@@ -5146,7 +5191,7 @@ func _test_merge_loose() -> void:
 func _test_merge_uvs() -> void:
 	var dst := make(1)
 	dst.position = Vector3(1.25, 2.3, -0.75)
-	for kind in ["translated", "scaled", "mirrored", "world", "anchored", "group A", "group B", "material"]:
+	for kind in ["translated", "scaled", "mirrored", "world", "anchored", "group A", "group B", "material", "density"]:
 		var src := make(1)
 		src.position = dst.position if kind.begins_with("group") else Vector3(1.25, -0.45, -0.75)
 		if kind == "scaled" or kind == "mirrored":
@@ -5165,6 +5210,11 @@ func _test_merge_uvs() -> void:
 			groups[2 if kind == "group A" else 4] = 1
 			state["face_uv_groups"] = groups
 			src.set_state(state)
+		elif kind == "density":
+			var tiled := StandardMaterial3D.new()
+			tiled.set_meta("hw_auto_uv_scale", Vector2(0.5, 0.25))
+			src.materials = [tiled]
+			src.scale = Vector3(2, 1, 0.5)
 		elif kind == "material":
 			var mat := StandardMaterial3D.new()
 			mat.uv1_scale = Vector3(1.7, 0.6, 1)

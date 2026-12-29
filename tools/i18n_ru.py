@@ -749,8 +749,8 @@ RU = {
     "Exactly one tile over each face": "Ровно один тайл на каждую грань",
     "Randomize Offset": "Случайный сдвиг",
     "A random offset for each face (variety on repeated parts)": "Случайный сдвиг для каждой грани (разнообразие на повторяющихся частях)",
-    "Pixels per meter: at 128 a 256 px texture covers 2 m, so all textures have the same pixel size (0: one tile per meter). Changing it updates the materials made here":
-        "Пикселей на метр: при 128 текстура 256 px занимает 2 м, у всех текстур одинаковый размер пикселя (0 — один тайл на метр). Изменение обновляет созданные здесь материалы",
+    "Automatic tiled UVs for new texture materials. At 128 px/m a 256 px texture covers 2 m. Zero gives one tile per meter. Manual UVs and older materials keep their scale.":
+        "Плотность автоматической тайловой развёртки для новых материалов. При 128 пикс/м текстура 256 пикс. занимает 2 м. При нуле один тайл занимает метр. Ручные UV и старые материалы сохраняют масштаб.",
     "%d materials updated to %d px/m": "Материалов обновлено: %d (%d px/м)",
     "Tool materials": "Служебные материалы",
     "NoDraw": "NoDraw",

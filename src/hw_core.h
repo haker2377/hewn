@@ -165,6 +165,11 @@ struct Mesh {
 	// the node before it builds. Tiled world UV islands are then moved by whole periods next to the UV
 	// origin (it looks the same). Not saved; empty: nothing moved.
 	std::vector<Vector2> uv_period;
+	// Tiles per meter for automatic planar projections, indexed by material slot.
+	std::vector<Vector2> uv_density;
+	Vector2 tile_density(int slot) const {
+		return (size_t)slot < uv_density.size() ? uv_density[slot] : Vector2(1, 1);
+	}
 	int add_vertex(const Vector3 &p) {
 		pos.push_back(p);
 		return (int)pos.size() - 1;

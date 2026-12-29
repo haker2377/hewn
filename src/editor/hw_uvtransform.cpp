@@ -173,7 +173,7 @@ void HewnEditorPlugin::start_uv_transform(Camera3D *p_cam) {
 		}
 	}
 	uvt.rot = F.uvp.rotation;
-	uvt.scale = F.uvp.scale;
+	uvt.scale = F.uvp.scale * m.tile_density(F.material);
 	uvt.offset = F.uvp.offset;
 	Vector2 rc;
 	for (const Vector2 &r : uvt.raw) {
@@ -266,7 +266,7 @@ void HewnEditorPlugin::_uvt_apply() {
 		F.uvp.fill = hewn::UV_FILL_TILE;
 		F.uvp.swap = F.uvp.flip_u = F.uvp.flip_v = false;
 		F.uvp.rotation = uvt.rot;
-		F.uvp.scale = uvt.scale;
+		F.uvp.scale = uvt.scale / m.tile_density(F.material);
 		F.uvp.offset = uvt.offset;
 	}
 	n->rebuild();
