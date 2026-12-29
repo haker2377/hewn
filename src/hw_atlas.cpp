@@ -606,13 +606,14 @@ bool atlas(const Mesh &m, const std::vector<int> &faces, const Options &o, Vecto
 			if (!(mapped > 1e-14 && area > 1e-14)) {
 				return false;
 			}
-			float scale = std::sqrt((o.density && previous > 1e-14 ? previous : area) / mapped);
+			const bool keep = o.use_packing ? !o.packing.equalize && !o.packing.density : o.density;
+			float scale = std::sqrt((keep && previous > 1e-14 ? previous : area) / mapped);
 			for (int f : fs) {
 				for (auto &p : out[f]) {
 					p *= scale;
 				}
 			}
-			if (o.pack || o.method == AUTO) {
+			if (o.use_packing ? o.packing.rotate && !o.packing.quarter : o.pack || o.method == AUTO) {
 				align_chart(fs, out);
 			}
 		}
@@ -620,7 +621,13 @@ bool atlas(const Mesh &m, const std::vector<int> &faces, const Options &o, Vecto
 	}
 	if (!o.live) {
 		if (automatic && o.pack) {
-			if (!nest(islands, out, locked, o.margin, 1, true, o.density ? 1 : 0)) {
+			Packing settings = o.packing;
+			if (!o.use_packing) {
+				settings.contour = true;
+				settings.margin = o.margin;
+				settings.density = o.density ? 1 : 0;
+			}
+			if (!place(islands, out, locked, settings)) {
 				return false;
 			}
 		} else {

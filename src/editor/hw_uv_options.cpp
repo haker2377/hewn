@@ -71,6 +71,15 @@ void HewnUVCanvas::_live_unwrap(HewnMesh3D *n) {
 }
 
 void HewnUVCanvas::_unwrap_options(const String &op) {
+	if (op == "sync_options" && unwrap_dialog) {
+		auto grid = unwrap_dialog->get_node<GridContainer>("Options");
+		const bool pack = grid->get_node<CheckBox>("pack")->is_pressed();
+		auto shared = grid->get_node<CheckBox>("use_pack_settings");
+		shared->set_disabled(!pack);
+		grid->get_node<CheckBox>("density")->set_disabled(pack && shared->is_pressed());
+		grid->get_node<SpinBox>("margin")->set_editable(pack && !shared->is_pressed());
+		return;
+	}
 	if (op == "save_options") {
 		if (!unwrap_dialog) {
 			return;
@@ -131,7 +140,12 @@ void HewnUVCanvas::_unwrap_options(const String &op) {
 	}
 	add("density", "Keep Texel Density");
 	add("pack", "Pack Islands");
+	add("use_pack_settings", "Use Pack Islands Settings");
 	add("margin", "Margin", 0.25, 0, 0.001);
+	for (const char *key : { "pack", "use_pack_settings" }) {
+		grid->get_node<CheckBox>(NodePath(key))->connect("toggled", callable_mp(this, &HewnUVCanvas::_unwrap_options).bind(String("sync_options")).unbind(1));
+	}
+	_unwrap_options("sync_options");
 	unwrap_dialog->connect("confirmed", callable_mp(this, &HewnUVCanvas::run_uv_op).bind(String("save_options")));
 	unwrap_dialog->popup_centered();
 }

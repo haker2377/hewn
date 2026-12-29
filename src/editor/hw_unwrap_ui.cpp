@@ -219,7 +219,7 @@ void HewnEditorPlugin::_unwrap_op(const String &p_op, HewnMesh3D *n) {
 		std::vector<std::vector<Vector2>> current;
 		hewn::compute_uvs(m,n->uv_transform(),current);
 		for (int f : faces) lay[f] = current[f];
-		if (!hewn::unwrap::atlas(m,faces,atlas_options(this,p_op,0),origin,lay)) {
+		if (!hewn::unwrap::atlas(m,faces,atlas_options(this,p_op,0,uv_canvas,n),origin,lay)) {
 			if (auto t = EditorInterface::get_singleton()->get_editor_toaster()) t->push_toast(hw_editor::T("Unwrap failed. Check seams, pins and packing settings."));
 			return;
 		}

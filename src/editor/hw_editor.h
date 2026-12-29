@@ -8,6 +8,7 @@
 #include "../hewn_mesh.h"
 #include "../hw_curve.h"
 
+namespace hewn::unwrap { struct Packing; }
 namespace hw_editor {
 struct TriBVH;
 }
@@ -293,7 +294,9 @@ private:
 	void _end_xf(bool p_apply);
 	void _apply_simple(int p_what); // rotate 90 / flip U / flip V / fit / weld around the selection
 	void _pack(bool p_pack);
-	float _grid() const;
+	Vector2 _grid() const;
+	Vector2 _pixel_extent(HewnMesh3D *n) const;
+	Vector2 xf_anchor;
 	Ref<Texture2D> _texture(HewnMesh3D *p_n, Vector2 &r_tiling) const;
 	// (hw_uv_ops.cpp)
 	mutable uint64_t islands_key = 0;
@@ -317,6 +320,8 @@ private:
 	uint64_t seen_key = 0; // (the mesh, its revision and selection as last drawn: changed -> drawn again)
 	// Pack's options, after a pack (bottom left): changing one packs again in place of the last one
 	PanelContainer *pack_panel = nullptr;
+	CheckBox *pack_snap_check = nullptr;
+	bool pack_snap = false;
 	CheckBox *pack_rotate_check = nullptr, *pack_scale_check = nullptr;
 	CheckBox *pack_contour_check = nullptr, *pack_quarter_check = nullptr, *pack_pixels_check = nullptr;
 	SpinBox *pack_quality_field = nullptr;
@@ -349,6 +354,7 @@ public:
 	int grid_div = 8; // the grid and the increment snap: 1 / grid_div (0: texture pixels)
 	bool show_texture = true;
 	bool sync_selection = false; // UV selection follows the 3D one (and the other way round)
+	hewn::unwrap::Packing packing(HewnMesh3D *n) const;
 	bool pack_rotate = true, pack_scale = true;
 	float pack_margin = 0.01f;
 	// what is shown: faces hidden here (H, Shift+H, Alt+H), only the islands of the viewport's selection, the texture
@@ -723,6 +729,7 @@ class HewnDock : public EditorDock {
 	MenuButton *orient_menu = nullptr;
 	MenuButton *pivot_menu = nullptr;
 	PopupPanel *snap_popup = nullptr;
+	CheckBox *uv_pixel_snap = nullptr;
 
 	Button *snap_target_buttons[7] = {};
 	void _on_uv_changed(double p_unused);

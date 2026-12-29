@@ -9,7 +9,7 @@ inline bool atlas_op(const String &op) {
 	return op == "auto_unwrap" || op == "smart_project" || op == "unwrap_angle" || op == "unwrap_conformal" || op == "unwrap_minstretch";
 }
 
-inline hewn::unwrap::Options atlas_options(HewnEditorPlugin *plugin, const String &op, int channel) {
+inline hewn::unwrap::Options atlas_options(HewnEditorPlugin *plugin, const String &op, int channel, HewnUVCanvas *canvas, HewnMesh3D *mesh) {
 	using namespace hewn::unwrap;
 	Options o;
 	o.channel = channel;
@@ -28,6 +28,10 @@ inline hewn::unwrap::Options atlas_options(HewnEditorPlugin *plugin, const Strin
 		o.pack = plugin->op_param(op, "pack");
 		o.density = plugin->op_param(op, "density");
 		o.margin = plugin->op_param(op, "margin");
+		if (o.pack && canvas && (bool)plugin->op_param(op, "use_pack_settings")) {
+			o.use_packing = true;
+			o.packing = canvas->packing(mesh);
+		}
 	} else {
 		o.sharp = false;
 	}

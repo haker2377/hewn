@@ -371,7 +371,7 @@ void HewnUVCanvas::run_uv_op(const String &p_op) {
 	};
 	if (atlas_op(p_op)) {
 		lay = current(faces);
-		if (!hewn::unwrap::atlas(m,faces,atlas_options(plugin,p_op,channel),origin_of(faces),lay)) {
+		if (!hewn::unwrap::atlas(m,faces,atlas_options(plugin,p_op,channel,this,n),origin_of(faces),lay)) {
 			plugin->cancel_edit();
 			if (auto t = EditorInterface::get_singleton()->get_editor_toaster()) t->push_toast(T("Unwrap failed. Check seams, pins and packing settings."));
 			return;

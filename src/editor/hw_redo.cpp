@@ -237,6 +237,7 @@ const std::vector<Field> &fields_for(const String &p_op) {
 			{ "sharp", "Split at Sharp Edges", F_BOOL, 1, 0, 1, 1 },
 			{ "density", "Keep Texel Density", F_BOOL, 0, 0, 1, 1 },
 			{ "margin", "Margin", F_FLOAT, 0.01, 0, 0.25, 0.001 },
+			{ "use_pack_settings", "Use Pack Islands Settings", F_BOOL, 0, 0, 1, 1, nullptr, "pack=1" },
 			{ "pack", "Pack Islands", F_BOOL, 1, 0, 1, 1 }
 		};
 		static const std::vector<Field> smart = [] {
@@ -532,6 +533,8 @@ void HewnEditorPlugin::_show_redo() {
 		if (f.type == F_HIDDEN) {
 			continue;
 		}
+		if ((last_op == "auto_unwrap" || last_op == "smart_project") && (bool)op_param(last_op, "pack") &&
+				(bool)op_param(last_op, "use_pack_settings") && (String(f.key) == "density" || String(f.key) == "margin")) continue;
 		if (f.show_if) {
 			const PackedStringArray c = String(f.show_if).split("=");
 			const Variant cv = op_param(last_op, c[0]);
@@ -737,7 +740,7 @@ bool shows_other_fields(const String &p_op, const String &p_key) {
 			return true;
 		}
 	}
-	return p_key == "affect"; // (the profile's button: by the profile type and the affect)
+	return p_key == "affect" || p_key == "use_pack_settings"; // (the profile's button: by the profile type and the affect)
 }
 } // namespace
 

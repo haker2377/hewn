@@ -938,6 +938,11 @@ void HewnDock::_build_toolbar() {
 		sv->add_child(b);
 		snap_target_buttons[i] = b;
 	}
+	uv_pixel_snap = memnew(CheckBox);
+	uv_pixel_snap->set_name("UVPixelSnap");
+	uv_pixel_snap->set_text("Pixels");
+	uv_pixel_snap->hide();
+	sv->add_child(uv_pixel_snap);
 	GridContainer *sg = memnew(GridContainer);
 	sg->set_columns(2);
 	sv->add_child(sg);
@@ -1471,6 +1476,7 @@ void HewnDock::_on_cut_tab_value(double p_unused) {
 }
 
 void HewnDock::_popup_under(PopupPanel *p_popup, Control *p_anchor) {
+	if (p_popup == snap_popup) uv_pixel_snap->hide();
 	const Vector2 at = p_anchor->get_screen_position() + Vector2(0, p_anchor->get_size().y);
 	p_popup->reset_size();
 	// as the editor's own menus: the main window stays the active one (the keys still reach the popup)
@@ -1772,6 +1778,7 @@ void HewnDock::_on_pivot(int p_id) {
 
 // a click picks one snap target, Shift+click toggles several.
 void HewnDock::_on_snap_target(int p_index) {
+	if (uv_pixel_snap->is_visible()) uv_pixel_snap->set_pressed(false);
 	const int bit = SNAP_ORDER[p_index];
 	if (Input::get_singleton()->is_key_pressed(KEY_SHIFT)) {
 		snap_targets ^= bit;

@@ -920,6 +920,122 @@ func _test_uv_atlas(scene: Node) -> void:
 		await key(KEY_3)
 		sync.button_pressed = false
 		channel.item_selected.emit(0)
+	# Rectangular atlas. A one-meter square and a fractional, disconnected face.
+	mesh.clear_mesh()
+	for pos in [Vector2.ZERO, Vector2.DOWN, Vector2.ONE, Vector2.RIGHT,
+			Vector2(2, 0), Vector2(2, 0.5), Vector2(2.2, 0.5), Vector2(2.2, 0)]:
+		mesh.add_vertex(Vector3(pos.x, pos.y, 0))
+	mesh.add_face([0, 1, 2, 3])
+	mesh.add_face([4, 5, 6, 7])
+	var material := StandardMaterial3D.new()
+	var texture := GradientTexture2D.new()
+	texture.width = 256
+	texture.height = 128
+	material.albedo_texture = texture
+	mesh.apply_material(material, PackedInt32Array([0, 1]))
+	mesh.select_all()
+	await frames(3)
+	await op.call("smart_project")
+	await uv_key.call(KEY_A)
+	await uv_key.call(KEY_P, true)
+	var density := panel.find_child("UVPackDensity", true, false) as CheckBox
+	var ppm := panel.find_child("UVPackPixels", true, false) as SpinBox
+	var align := panel.find_child("UVPackSnap", true, false) as CheckBox
+	var quarter := panel.find_child("UVPackQuarter", true, false) as CheckBox
+	var original_ppm := ppm.value
+	ppm.value = 16
+	density.button_pressed = true
+	align.button_pressed = true
+	await frames(3)
+	var inspect_uv := func(stage: String):
+		for f in 2:
+			var uv := mesh.get_face_uvs(f)
+			var lengths := PackedFloat32Array()
+			var aligned := false
+			for i in 4:
+				var p := uv[i] * Vector2(256, 128)
+				aligned = aligned or p.distance_to(p.round()) < 0.0001
+				lengths.append(p.distance_to(uv[(i + 1) % 4] * Vector2(256, 128)))
+			lengths.sort()
+			var ok := absf(lengths[0] - (16.0 if f == 0 else 3.2)) < 0.001 and absf(lengths[3] - (16.0 if f == 0 else 8.0)) < 0.001
+			check(aligned and ok, "atlas: %s face %d aligned at 16 px/m %s" % [stage, f, lengths])
+	inspect_uv.call("shelves")
+	var before_rejection := mesh.get_face_uvs(0)
+	ppm.value = 1024
+	await frames(2)
+	check(mesh.get_face_uvs(0) == before_rejection, "atlas: excess density preserves previous pack")
+	ppm.value = 16
+	await frames(2)
+	quarter.button_pressed = true
+	await frames(2)
+	inspect_uv.call("quarter turns")
+	await uv_key.call(KEY_P, true)
+	inspect_uv.call("repeat pack")
+	for method in ["auto_options", "smart_options"]:
+		await op.call(method)
+		var options: ConfirmationDialog = canvas.find_children("*", "ConfirmationDialog", true, false)[-1]
+		options.get_node("Options/pack").button_pressed = true
+		options.get_node("Options/use_pack_settings").button_pressed = true
+		options.confirmed.emit()
+		options.hide()
+		await frames(2)
+		inspect_uv.call(method)
+		options.get_node("Options/use_pack_settings").button_pressed = false
+		options.get_node("Options/pack").button_pressed = method == "auto_options"
+		options.confirmed.emit()
+		await frames(2)
+	# A triangle without a vertex at its minimum bounding corner. Neither leg is an integer pixel count.
+	mesh.clear_mesh()
+	for pos in [Vector3(0, 0.3, 0), Vector3(0.2, 0.3, 0), Vector3(0.2, 0, 0)]:
+		mesh.add_vertex(pos)
+	mesh.add_face([0, 1, 2])
+	mesh.apply_material(material, PackedInt32Array([0]))
+	mesh.select_all()
+	await frames(2)
+	channel.item_selected.emit(1)
+	mesh.set_face_uv2(0, PackedVector2Array([Vector2(0, 0.3), Vector2(0.2, 0.3), Vector2(0.2, 0)]))
+	await uv_key.call(KEY_A)
+	var corner_aligned := func():
+		for point in mesh.get_face_uv2(0):
+			var px := point * Vector2(256, 128)
+			if px.distance_to(px.round()) < 0.0001:
+				return true
+		return false
+	await uv_key.call(KEY_P, true)
+	check(corner_aligned.call(), "atlas: snap actual triangle corner after quarter turn")
+	quarter.button_pressed = false
+	await frames(2)
+	check(corner_aligned.call(), "atlas: snap actual triangle corner on shelf")
+	var magnet := godot_snap()
+	var enabled := magnet.button_pressed
+	var pixel_snap := base.find_child("UVPixelSnap", true, false) as CheckBox
+	var previous := pixel_snap.button_pressed
+	magnet.button_pressed = true
+	pixel_snap.button_pressed = true
+	var motion := InputEventMouseMotion.new()
+	motion.position = Vector2(10, 10)
+	canvas.call("feed_input", motion)
+	await uv_key.call(KEY_G)
+	motion.position += Vector2(53, 29)
+	canvas.call("feed_input", motion)
+	await uv_key.call(KEY_ENTER)
+	check(corner_aligned.call(), "atlas: UV magnet aligns an actual corner")
+	var before_scale := mesh.get_face_uv2(0)
+	await uv_key.call(KEY_S)
+	motion.position += Vector2(180, 90)
+	canvas.call("feed_input", motion)
+	await uv_key.call(KEY_ENTER)
+	var after_scale := mesh.get_face_uv2(0)
+	check(before_scale != after_scale and corner_aligned.call(), "atlas: UV scale aligns an actual corner")
+	await undo(mesh)
+	check(mesh.get_face_uv2(0) == before_scale, "atlas: undo pixel scale")
+	pixel_snap.button_pressed = previous
+	magnet.button_pressed = enabled
+	await uv_key.call(KEY_P, true)
+	align.button_pressed = false
+	density.button_pressed = false
+	ppm.value = original_ppm
+	channel.item_selected.emit(0)
 	await key(KEY_TAB)
 	EditorInterface.get_selection().clear()
 	mesh.queue_free()
