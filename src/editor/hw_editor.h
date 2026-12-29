@@ -349,6 +349,7 @@ public:
 	int uv_mask = 1 << UV_FACE; // (the modes on together: Shift+1 / 2 / 3, Shift+click on their buttons)
 	Button *get_snap_button() const { return snap_button; }
 	int snap_lit = -1; // (the snapping button's look: snapping on / off)
+	bool transforming() const { return xf != XF_NONE; }
 	bool has_uv_mode(int p_mode) const { return (uv_mask & (1 << p_mode)) != 0; }
 	int channel = 0; // which UVs are edited: 0 UV, 1 UV2 (the second channel: lightmaps, masks)
 	int grid_div = 8; // the grid and the increment snap: 1 / grid_div (0: texture pixels)

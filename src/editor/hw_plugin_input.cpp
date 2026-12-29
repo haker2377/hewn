@@ -1522,6 +1522,40 @@ bool HewnEditorPlugin::_any_mode_keys(Key p_code, bool p_ctrl, bool p_shift, boo
 // Ctrl / Shift + wheel over a 3D viewport while a brush is out (Vertex Paint, Sculpt, Scatter): the brush's size /
 // strength, taken before the viewport would zoom with it.
 void HewnEditorPlugin::_input(const Ref<InputEvent> &p_event) {
+	// Choose the canvas before Godot dispatches the key. Hover alone must never interrupt editing.
+	Ref<InputEventKey> key = p_event;
+	if (key.is_valid()) {
+		if (!uv_canvas || !uv_canvas->is_visible_in_tree() || !get_edited()) return;
+		const bool transforming_uv = uv_canvas->transforming();
+		if (!transforming_uv) {
+			const Key code = key_code(key);
+			if (!hotkeys_on || !key->is_pressed() || key->is_echo() || code == KEY_SHIFT || code == KEY_CTRL || code == KEY_ALT || code == KEY_META ||
+					editing || drag != DRAG_NONE || (modal != MODAL_NONE && modal != MODAL_PAINT && modal != MODAL_SCULPT) ||
+					painting || sculpting || tp_painting || wp_painting || paint_resizing || tp_resizing || wp_resizing ||
+					Input::get_singleton()->get_mouse_button_mask() || Input::get_singleton()->get_mouse_mode() == Input::MOUSE_MODE_CAPTURED) return;
+		}
+		Viewport *vp = get_viewport();
+		if (!vp || uv_canvas->get_viewport() != vp || vp->gui_is_dragging()) return;
+		// The 3D viewport can take focus on mouse entry, even halfway through a UV transform.
+		Control *target = transforming_uv ? uv_canvas : vp->gui_get_hovered_control();
+		Control *focus = vp->gui_get_focus_owner();
+		if (!target || target == focus) return;
+		// Transfer shortcuts only between the two work areas. Text fields and other docks retain focus.
+		if (target != uv_canvas && focus != uv_canvas) return;
+		if (target == uv_canvas && !focus) {
+			uv_canvas->grab_focus();
+			return;
+		}
+		for (int i = 0; i < 4; ++i) {
+			SubViewport *view = EditorInterface::get_singleton()->get_editor_viewport_3d(i);
+			Control *surface = view ? _surface_for(view->get_camera_3d()) : nullptr;
+			if (surface && (surface == target || surface == focus) && surface->is_visible_in_tree() && surface->get_viewport() == vp) {
+				target->grab_focus();
+				break;
+			}
+		}
+		return;
+	}
 	Ref<InputEventMouseButton> mb = p_event;
 	if (phys_on && phys_grab >= 0 && _physics_wheel(mb)) {
 		if (Viewport *v = get_viewport()) {
