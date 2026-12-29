@@ -5250,7 +5250,10 @@ void join_flat_triangles(hewn::Mesh &m) {
 			}
 		}
 		std::vector<int> loop;
-		if (ok && !next.empty()) {
+		if (next.empty()) {
+			ok = false;
+		}
+		if (ok) {
 			const int start = next.begin()->first;
 			int v = start;
 			do {
@@ -5280,9 +5283,12 @@ void join_flat_triangles(hewn::Mesh &m) {
 
 void HewnMesh3D::_build_text() {
 	data.clear();
+	if (shape_text.strip_edges().is_empty()) {
+		return;
+	}
 	Ref<TextMesh> tm;
 	tm.instantiate();
-	tm->set_text(shape_text.is_empty() ? String(" ") : shape_text);
+	tm->set_text(shape_text);
 	if (shape_font.is_valid()) {
 		tm->set_font(shape_font);
 	}
@@ -5336,9 +5342,14 @@ void HewnMesh3D::set_follow_lift(float p_lift) {
 }
 
 void HewnMesh3D::set_shape_text(const String &p_text) {
+	if (shape_text == p_text) {
+		return;
+	}
 	shape_text = p_text;
 	if (shape == hewn::shapes::TEXT) {
 		_regenerate_shape();
+		// Picking and drawing need triangle indices for the new glyphs immediately.
+		rebuild();
 	}
 }
 
@@ -5346,6 +5357,7 @@ void HewnMesh3D::set_shape_font(const Ref<Font> &p_font) {
 	shape_font = p_font;
 	if (shape == hewn::shapes::TEXT) {
 		_regenerate_shape();
+		rebuild();
 	}
 }
 

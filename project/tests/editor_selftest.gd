@@ -140,6 +140,7 @@ func _compatibility(scene: Node) -> void:
 	await _test_extension_tools(scene)
 	await _test_selection_panel(scene)
 	await _test_material_panel(scene)
+	await _test_text_shape(scene)
 	await _test_commands(scene)
 	await _test_uv_atlas(scene)
 	var magnet := godot_snap()
@@ -1769,6 +1770,43 @@ func _test_shared_paint(scene: Node) -> void:
 			DirAccess.remove_absolute(ProjectSettings.globalize_path("res://tests/" + f))
 	EditorInterface.get_resource_filesystem().scan()
 	await frames(5)
+
+
+func _test_text_shape(scene: Node) -> void:
+	var m := HewnMesh3D.new()
+	scene.add_child(m)
+	m.owner = scene
+	m.shape = 23
+	await select_node(m)
+	await frames(4)
+	var field := EditorInterface.get_base_control().find_child("ShapeText", true, false) as TextEdit
+	check(field != null, "text: shape panel")
+	if field:
+		var initial := m.shape_text
+		var bounds := m.get_aabb()
+		field.grab_focus()
+		field.select_all()
+		field.insert_text_at_caret("I")
+		await frames(3)
+		check(m.shape_text == "I" and m.get_aabb().size.x < bounds.size.x, "text: typing refreshes the displayed mesh")
+		await undo(m)
+		check(field.text == initial and m.shape_text == initial and m.get_aabb() == bounds, "text: undo restores both panel and mesh")
+		var ur := EditorInterface.get_editor_undo_redo()
+		ur.get_history_undo_redo(ur.get_object_history_id(m)).redo()
+		await frames(3)
+		check(field.text == "I" and m.shape_text == "I", "text: redo")
+		m.shape_text = "Текст"
+		await frames(3)
+		check(field.text == m.shape_text, "text: external edits sync the panel")
+		field.select_all()
+		field.insert_text_at_caret("W\nI")
+		await frames(2)
+		check(m.shape_text == "W\nI" and m.get_aabb().size.y > bounds.size.y, "text: multiline input")
+		# Object picking visits every mesh, even when the click misses the letters.
+		await click(sp(m, Vector3.ZERO))
+	EditorInterface.get_selection().clear()
+	m.queue_free()
+	await frames(3)
 
 
 func _test_layers(scene: Node) -> void:

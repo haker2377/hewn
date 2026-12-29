@@ -6068,6 +6068,16 @@ func _test_r78() -> void:
 	var tx_n := tx.get_face_count()
 	tx.shape_text = "Hello"
 	check(tx.get_face_count() > tx_n, "3D text: more letters, more faces (%d)" % tx.get_face_count())
+	check(tx.get_aabb().size.x > tx_bb.size.x, "3D text: displayed bounds change with the string")
+	tx.shape_text = ""
+	check(tx.get_face_count() == 0 and tx.mesh.get_surface_count() == 0, "3D text: clearing removes the displayed surfaces")
+	tx.shape_text = "W"
+	var width_before := tx.get_aabb().size.x
+	var wide_font := FontVariation.new()
+	wide_font.base_font = ThemeDB.fallback_font
+	wide_font.variation_transform = Transform2D(0.0, Vector2(1.5, 1.0), 0.0, Vector2.ZERO)
+	tx.shape_font = wide_font
+	check(width_before > 0 and tx.get_aabb().size.x > width_before, "3D text: font change refreshes geometry")
 	tx.free()
 	# a floor plan: walls, a floor, a roof and windows following one closed curve; a floor up raised by the lift
 	var plan := HewnCurve3D.new()

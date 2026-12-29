@@ -79,6 +79,22 @@ void HewnEditorPlugin::_update_shape_panel() {
 				break;
 			}
 		}
+		if (same && type == hewn::shapes::TEXT) {
+			// Undo and inspector edits can change the node without touching the panel.
+			// Only sync when the node changes, as TextEdit queues its change signal.
+			const String text = n->get_shape_text();
+			if (String(shape_panel_values.get("shape_text", "")) != text) {
+				shape_panel_values["shape_text"] = text;
+				TextEdit *te = shape_body->get_node<TextEdit>("ShapeText");
+				if (te->get_text() != text) {
+					te->set_text(text);
+				}
+			}
+			auto *fp = shape_body->get_node<EditorResourcePicker>("ShapeFont");
+			if (fp->get_edited_resource() != n->get_shape_font()) {
+				fp->set_edited_resource(n->get_shape_font());
+			}
+		}
 		if (same) {
 			return;
 		}
@@ -237,6 +253,7 @@ void HewnEditorPlugin::_update_shape_panel() {
 		shape_body->add_child(tl);
 		TextEdit *te = memnew(TextEdit);
 		te->set_name("ShapeText");
+		shape_panel_values["shape_text"] = n->get_shape_text();
 		te->set_text(n->get_shape_text());
 		te->set_custom_minimum_size(Vector2(120, 48) * EditorInterface::get_singleton()->get_editor_scale());
 		te->set_h_size_flags(Control::SIZE_EXPAND_FILL);
@@ -538,10 +555,12 @@ void HewnEditorPlugin::_set_shape_value(const String &p_name, float p_value) {
 // The sweep's mesh / accents' mesh picked in the panel (the selected sweeps all get it).
 void HewnEditorPlugin::_on_shape_text(TextEdit *p_edit) {
 	HewnMesh3D *n = shape_panel_node ? Object::cast_to<HewnMesh3D>(ObjectDB::get_instance(shape_panel_node)) : nullptr;
-	if (!n || !p_edit) {
+	if (!n || n->get_shape() != hewn::shapes::TEXT || !p_edit || p_edit->get_parent() != shape_body ||
+			n->get_shape_text() == p_edit->get_text()) {
 		return;
 	}
 	EditorUndoRedoManager *ur = get_undo_redo();
+	shape_panel_values["shape_text"] = p_edit->get_text();
 	ur->create_action("Hewn: Text", UndoRedo::MERGE_ENDS, n);
 	ur->add_do_method(n, "set_shape_text", p_edit->get_text());
 	ur->add_undo_method(n, "set_shape_text", n->get_shape_text());
@@ -550,11 +569,11 @@ void HewnEditorPlugin::_on_shape_text(TextEdit *p_edit) {
 
 void HewnEditorPlugin::_on_shape_font(const Ref<Resource> &p_res) {
 	HewnMesh3D *n = shape_panel_node ? Object::cast_to<HewnMesh3D>(ObjectDB::get_instance(shape_panel_node)) : nullptr;
-	if (!n) {
+	if (!n || n->get_shape() != hewn::shapes::TEXT || n->get_shape_font() == p_res) {
 		return;
 	}
 	EditorUndoRedoManager *ur = get_undo_redo();
-	ur->create_action("Hewn: Text Font");
+	ur->create_action("Hewn: Text Font", UndoRedo::MERGE_DISABLE, n);
 	ur->add_do_method(n, "set_shape_font", p_res);
 	ur->add_undo_method(n, "set_shape_font", n->get_shape_font());
 	ur->commit_action();

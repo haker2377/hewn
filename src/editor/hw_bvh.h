@@ -67,6 +67,9 @@ struct TriBVH {
 			face_n[f] = hewn::face_normal(m, F);
 			const std::vector<int> &tr = b.face_tris[f];
 			for (size_t k = 0; k + 2 < tr.size(); k += 3) {
+				if (!valid_corners(F, &tr[k])) {
+					continue;
+				}
 				tris.push_back({ m.pos[F.v[tr[k]]], m.pos[F.v[tr[k + 1]]], m.pos[F.v[tr[k + 2]]], f });
 			}
 		}

@@ -169,6 +169,11 @@ inline bool ray_tri(const Vector3 &o, const Vector3 &d, const Vector3 &a, const 
 	return t > 0.0f;
 }
 
+// Triangulation uses local corner indices. Never follow a stale triangle into a smaller face.
+inline bool valid_corners(const hewn::Face &face, const int *tri) {
+	return (size_t)tri[0] < face.v.size() && (size_t)tri[1] < face.v.size() && (size_t)tri[2] < face.v.size();
+}
+
 // Nearest face of `n` hit by a world ray (p_dir normalized). r_t is the world distance.
 // p_cull_back: faces pointing away from the ray are not hit (like the culled back faces you see through).
 inline int raycast_node(const HewnMesh3D *n, const Vector3 &p_from, const Vector3 &p_dir, float &r_t, const std::unordered_set<int> *p_skip, bool p_cull_back = false,
@@ -193,7 +198,7 @@ inline int raycast_node(const HewnMesh3D *n, const Vector3 &p_from, const Vector
 		}
 		for (size_t k = 0; k + 2 < tr.size(); k += 3) {
 			float t;
-			if (ray_tri(o, d, m.pos[F.v[tr[k]]], m.pos[F.v[tr[k + 1]]], m.pos[F.v[tr[k + 2]]], t) && t < best_t) {
+			if (valid_corners(F, &tr[k]) && ray_tri(o, d, m.pos[F.v[tr[k]]], m.pos[F.v[tr[k + 1]]], m.pos[F.v[tr[k + 2]]], t) && t < best_t) {
 				best_t = t;
 				best = f;
 			}
