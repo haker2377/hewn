@@ -695,6 +695,36 @@ func _test_uv_atlas(scene: Node) -> void:
 	await key(KEY_3)
 	mesh.select_all()
 	await frames(2)
+	var step := base.find_child("UVSnapStep", true, false) as LineEdit
+	check(step.text == "1/16", "UV step starts at 1/16")
+	step.text_submitted.emit("1/24")
+	await uv_key.call(KEY_BRACKETLEFT)
+	check(step.text == "1/48", "UV step accepts fractions and halves")
+	await uv_key.call(KEY_BRACKETRIGHT)
+	check(step.text == "1/24", "UV step doubles")
+	step.text_submitted.emit("0.0625")
+	var history := EditorInterface.get_editor_undo_redo()
+	var actions := history.get_history_undo_redo(history.get_object_history_id(mesh))
+	var sync_uv := base.find_child("UVSyncSelection", true, false) as Button
+	sync_uv.button_pressed = true
+	await uv_key.call(KEY_A, false, true)
+	check(mesh.get_selected_faces().is_empty(), "UV deselect syncs to 3D")
+	await undo(mesh)
+	check(mesh.get_selected_faces().size() == mesh.get_face_count(), "Undo UV selection restores 3D")
+	actions.redo()
+	await frames(2)
+	check(mesh.get_selected_faces().is_empty(), "Redo UV selection restores 3D")
+	await uv_key.call(KEY_A)
+	sync_uv.button_pressed = false
+	await uv_key.call(KEY_A)
+	var selected_version := actions.get_version()
+	await uv_key.call(KEY_A)
+	check(actions.get_version() == selected_version, "Unchanged UV selection adds no history")
+	await uv_key.call(KEY_A, false, true)
+	await undo(mesh)
+	await uv_key.call(KEY_P)
+	check(mesh.get_state().has("uv_pins"), "Undo restores independent UV selection")
+	await undo(mesh)
 	await uv_key.call(KEY_U)
 	var menu: PopupMenu = canvas.find_child("HewnUVUMenu", true, false)
 	menu.hide()
@@ -943,6 +973,8 @@ func _test_uv_atlas(scene: Node) -> void:
 	var align := panel.find_child("UVPackSnap", true, false) as CheckBox
 	var quarter := panel.find_child("UVPackQuarter", true, false) as CheckBox
 	var original_ppm := ppm.value
+	var quality := panel.find_child("UVPackQuality", true, false) as SpinBox
+	check(quality.value == 3, "UV packing defaults to quality 3")
 	ppm.value = 16
 	density.button_pressed = true
 	align.button_pressed = true
@@ -960,6 +992,33 @@ func _test_uv_atlas(scene: Node) -> void:
 			var ok := absf(lengths[0] - (16.0 if f == 0 else 3.2)) < 0.001 and absf(lengths[3] - (16.0 if f == 0 else 8.0)) < 0.001
 			check(aligned and ok, "atlas: %s face %d aligned at 16 px/m %s" % [stage, f, lengths])
 	inspect_uv.call("shelves")
+	var resolution := base.find_child("UVResolution", true, false) as Button
+	var pack_resolution := panel.find_child("UVPackResolution", true, false) as Button
+	resolution.pressed.emit()
+	await frames(2)
+	var popup := canvas.find_child("UVResolutionPopup", true, false) as PopupPanel
+	var auto_size := popup.find_child("UVResolutionAuto", true, false) as CheckBox
+	var width := popup.find_child("UVResolutionWidth", true, false) as SpinBox
+	var height := popup.find_child("UVResolutionHeight", true, false) as SpinBox
+	check(auto_size.button_pressed and width.value == 256 and height.value == 128, "UV resolution follows the texture")
+	width.value = 512
+	await frames(2)
+	check(not auto_size.button_pressed and resolution.text == pack_resolution.text and resolution.text.contains("512"), "Manual resolution is shared")
+	popup.hide()
+	material.albedo_texture = null
+	await frames(2)
+	pack_resolution.pressed.emit()
+	await frames(2)
+	width.value = 256
+	await frames(2)
+	inspect_uv.call("manual without texture")
+	auto_size.button_pressed = true
+	await frames(2)
+	check(width.value == 256 and height.value == 256, "UV fallback without texture")
+	material.albedo_texture = texture
+	popup.hide()
+	await uv_key.call(KEY_P, true)
+	inspect_uv.call("automatic resolution restored")
 	var before_rejection := mesh.get_face_uvs(0)
 	ppm.value = 1024
 	await frames(2)

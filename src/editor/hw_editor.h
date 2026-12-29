@@ -223,6 +223,7 @@ public:
 struct HwProfPlace; // (hw_profile3d.cpp)
 struct HwSizeHandle;
 
+class HewnDragField;
 class HewnUVCanvas : public Control {
 	GDCLASS(HewnUVCanvas, Control)
 	friend class HewnCommands;
@@ -296,6 +297,20 @@ private:
 	void _pack(bool p_pack);
 	Vector2 _grid() const;
 	Vector2 _pixel_extent(HewnMesh3D *n) const;
+	HewnDragField *uv_step = nullptr;
+	void _step_changed(double value);
+	Button *resolution_button = nullptr, *pack_resolution = nullptr;
+	PopupPanel *resolution_popup = nullptr;
+	CheckBox *resolution_auto = nullptr;
+	SpinBox *resolution_width = nullptr, *resolution_height = nullptr;
+	Vector2i manual_size = Vector2i(256, 256);
+	bool auto_size = true;
+	Vector2i _resolution(HewnMesh3D *n, Vector2 &tiling) const;
+	void _refresh_resolution();
+	void _open_resolution(Button *anchor);
+	void _set_auto_size(bool enabled);
+	void _size_changed(double value);
+	void _resolution_changed();
 	Vector2 xf_anchor;
 	Ref<Texture2D> _texture(HewnMesh3D *p_n, Vector2 &r_tiling) const;
 	// (hw_uv_ops.cpp)
@@ -314,6 +329,8 @@ private:
 	void _on_u_menu(int p_id);
 	Button *sync_button = nullptr;
 	void _on_sync_button(bool p_on);
+	void _commit_selection(HewnMesh3D *n, const std::set<uint64_t> &before);
+	void _restore_uv_selection(uint64_t id, int uv_channel, const PackedInt64Array &loops);
 	void _sync_to_3d(HewnMesh3D *p_n); // (sync on: the UV selection is the viewport's, in its element mode)
 	uint64_t synced_key = 0; // (the viewport's selection as the UV one last made it: not made again from it then)
 	static uint64_t _sel3d_key(HewnMesh3D *p_n, int p_mode);
@@ -326,7 +343,7 @@ private:
 	CheckBox *pack_contour_check = nullptr, *pack_quarter_check = nullptr, *pack_pixels_check = nullptr;
 	SpinBox *pack_quality_field = nullptr;
 	bool pack_contour = false, pack_quarter = false, pack_pixels = false;
-	int pack_quality = 2;
+	int pack_quality = 3;
 	float pack_pixel_margin = 4;
 	void _pin(bool p_on);
 	void _live_unwrap(HewnMesh3D *n);
@@ -352,7 +369,7 @@ public:
 	bool transforming() const { return xf != XF_NONE; }
 	bool has_uv_mode(int p_mode) const { return (uv_mask & (1 << p_mode)) != 0; }
 	int channel = 0; // which UVs are edited: 0 UV, 1 UV2 (the second channel: lightmaps, masks)
-	int grid_div = 8; // the grid and the increment snap: 1 / grid_div (0: texture pixels)
+	int grid_div = -1; // -1 follows the UV snap step, 0 uses texture pixels
 	bool show_texture = true;
 	bool sync_selection = false; // UV selection follows the 3D one (and the other way round)
 	hewn::unwrap::Packing packing(HewnMesh3D *n) const;
@@ -428,6 +445,7 @@ protected:
 
 public:
 	void setup(double p_min, double p_max, double p_step, bool p_int, double p_value);
+	bool show_fraction = false;
 	double drag_speed = -1.0; // per pixel (< 0: from the step)
 	bool wrap_around = false; // past the max it comes back at the min (angles)
 	double get_value() const { return value; }

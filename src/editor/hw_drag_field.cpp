@@ -60,7 +60,14 @@ void HewnDragField::_show() {
 		set_text("");
 		return;
 	}
-	set_text(is_int ? String::num_int64((int64_t)std::llround(value)) : String::num(value, 4));
+	if (show_fraction && value > 0 && value < 1) {
+		const double divisor = 1.0 / value;
+		if (std::abs(divisor - std::round(divisor)) < 1e-6) {
+			set_text("1/" + String::num_int64((int64_t)std::llround(divisor)));
+			return;
+		}
+	}
+	set_text(is_int ? String::num_int64((int64_t)std::llround(value)) : String::num(value, show_fraction ? 9 : 4));
 }
 
 void HewnDragField::_assign(double p_value, bool p_emit) {

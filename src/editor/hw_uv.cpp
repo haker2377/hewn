@@ -17,6 +17,7 @@
 #include <godot_cpp/classes/panel_container.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/grid_container.hpp>
+#include <godot_cpp/classes/h_flow_container.hpp>
 #include <godot_cpp/classes/scroll_container.hpp>
 #include <unordered_set>
 #include <godot_cpp/classes/spin_box.hpp>
@@ -105,6 +106,7 @@ std::vector<Vector2> convex_hull(std::vector<Vector2> p) {
 } // namespace
 
 void HewnUVCanvas::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("_restore_uv_selection", "mesh_id", "uv_channel", "loops"), &HewnUVCanvas::_restore_uv_selection);
 	ClassDB::bind_method(D_METHOD("feed_input", "event"), &HewnUVCanvas::feed_input);
 }
 
@@ -507,22 +509,29 @@ void HewnUVCanvas::_select_linked(HewnMesh3D *p_n, bool p_under_mouse) {
 	}
 }
 
+Vector2i HewnUVCanvas::_resolution(HewnMesh3D *n, Vector2 &tiling) const {
+	tiling = Vector2(1, 1);
+	Ref<Texture2D> tex = n ? _texture(n, tiling) : Ref<Texture2D>();
+	if (!auto_size) return manual_size;
+	if (tex.is_valid() && tex->get_width() > 0 && tex->get_height() > 0) return Vector2i(tex->get_size());
+	return Vector2i(256, 256);
+}
+
 Vector2 HewnUVCanvas::_pixel_extent(HewnMesh3D *n) const {
 	Vector2 tiling;
-	Ref<Texture2D> tex = n ? _texture(n, tiling) : Ref<Texture2D>();
-	return tex.is_valid() ? (tex->get_size() * tiling).max(Vector2(1, 1)) : Vector2();
+	const Vector2 size = _resolution(n, tiling);
+	return (size * tiling).max(Vector2(1, 1));
 }
 
 Vector2 HewnUVCanvas::_grid() const {
+	if (grid_div < 0) return Vector2(1, 1) * uv_step->get_value();
 	if (grid_div > 0) return Vector2(1, 1) / float(grid_div);
-	const Vector2 extent = _pixel_extent(plugin ? plugin->get_edited() : nullptr);
-	return Vector2(1, 1) / (extent.is_zero_approx() ? Vector2(64, 64) : extent);
+	return Vector2(1, 1) / _pixel_extent(plugin ? plugin->get_edited() : nullptr);
 }
 
 hewn::unwrap::Packing HewnUVCanvas::packing(HewnMesh3D *n) const {
 	hewn::unwrap::Packing cfg;
 	cfg.pixels = _pixel_extent(n);
-	if (cfg.pixels.is_zero_approx()) cfg.pixels = Vector2(256, 256);
 	cfg.margin = pack_pixels ? pack_pixel_margin : pack_margin * MIN(cfg.pixels.x, cfg.pixels.y);
 	cfg.density = pack_density_on ? pack_density : 0;
 	cfg.rotate = pack_rotate;
@@ -675,7 +684,7 @@ void HewnUVCanvas::_update_xf(bool p_ctrl) {
 			}
 		}
 		if (snap && !snapped && (targets & (HewnDock::SNAP_INCREMENT | HewnDock::SNAP_GRID))) {
-			const Vector2 g = _grid();
+			const Vector2 g = (targets & HewnDock::SNAP_GRID) ? _grid() : Vector2(1, 1) * uv_step->get_value();
 			if (targets & HewnDock::SNAP_GRID) {
 				const Vector2 p = ((xf_pivot + delta) / g).round() * g; // the pivot onto the grid
 				delta = Vector2(xf_axis == 1 ? delta.x : p.x - xf_pivot.x, xf_axis == 0 ? delta.y : p.y - xf_pivot.y);
@@ -1005,7 +1014,7 @@ void HewnUVCanvas::build_header(Control *p_parent) {
 			(bool)settings->get_project_metadata("hewn", "uv_nearest", false)) {
 		set_texture_filter(TEXTURE_FILTER_NEAREST);
 	}
-	HBoxContainer *h = memnew(HBoxContainer);
+	HFlowContainer *h = memnew(HFlowContainer);
 	h->set_name("HewnUVHeader");
 	p_parent->add_child(h);
 	sync_button = memnew(Button);
@@ -1040,7 +1049,7 @@ void HewnUVCanvas::build_header(Control *p_parent) {
 		h->add_child(mb);
 		return mb;
 	};
-	menu("View", { { "Frame Selected  F", 100 }, { "Frame All  Home", 101 }, { "Isolate Islands", 1520 }, { "Grid", -1 }, { "1 / 4", 1104 }, { "1 / 8", 1108 },
+	menu("View", { { "Frame Selected  F", 100 }, { "Frame All  Home", 101 }, { "Isolate Islands", 1520 }, { "Grid", -1 }, { "Follow Snap Step", 1099 }, { "1 / 4", 1104 }, { "1 / 8", 1108 },
 						 { "1 / 16", 1116 }, { "1 / 32", 1132 }, { "1 / 64", 1164 }, { "Texture pixels", 1100 }, { "Overlays", -1 }, { "Stretch: Angle", 1501 },
 						 { "Stretch: Area", 1502 }, { "Similar Islands", 1510 } });
 	menu("Select", { { "All  A", 200 }, { "None  Alt+A", 201 }, { "Invert  Ctrl+I", 202 }, { "", -1 }, { "Linked  Ctrl+L", 203 }, { "Island under the mouse  L", 204 },
@@ -1084,12 +1093,31 @@ void HewnUVCanvas::build_header(Control *p_parent) {
 	snap_button->set_flat(false);
 	snap_button->set_theme_type_variation("FlatButton");
 	snap_button->set_focus_mode(FOCUS_NONE);
-	snap_button->set_tooltip_text("Snapping options (the same as in the viewport's toolbar). Blue: snapping is on.\nSnapping on / off: Y or Shift+Tab (here or in the 3D view); Ctrl while moving: the other way for that move");
+	snap_button->set_tooltip_text("Snapping (Y / Shift+Tab)");
 	if (plugin && plugin->dock && plugin->dock->snap_target_button) {
 		snap_button->set_button_icon(plugin->dock->snap_target_button->get_button_icon());
 	}
 	snap_button->connect("pressed", callable_mp(this, &HewnUVCanvas::on_snap_button));
 	h->add_child(snap_button);
+	uv_step = memnew(HewnDragField);
+	uv_step->set_name("UVSnapStep");
+	uv_step->show_fraction = true;
+	uv_step->setup(1.0 / 65536, 1024, 0.0001, false, 1.0 / 16);
+	uv_step->set_flat(true);
+	uv_step->set_custom_minimum_size(Vector2(64, 0) * EditorInterface::get_singleton()->get_editor_scale());
+	uv_step->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+	uv_step->set_expand_to_text_length_enabled(true);
+	uv_step->set_tooltip_text("UV snap step ([ / ])");
+	uv_step->connect("value_changed", callable_mp(this, &HewnUVCanvas::_step_changed));
+	h->add_child(uv_step);
+	resolution_button = memnew(Button);
+	resolution_button->set_name("UVResolution");
+	resolution_button->set_flat(true);
+	resolution_button->set_focus_mode(FOCUS_NONE);
+	resolution_button->set_tooltip_text("UV Resolution");
+	resolution_button->connect("pressed", callable_mp(this, &HewnUVCanvas::_open_resolution).bind(resolution_button));
+	h->add_child(resolution_button);
+	_refresh_resolution();
 	// the stretch overlay's opacity (shown while it is on); Pack at a pixel density
 	stretch_slider = memnew(HSlider);
 	stretch_slider->set_name("UVStretchOpacity");
@@ -1107,8 +1135,80 @@ void HewnUVCanvas::build_header(Control *p_parent) {
 	localize(h);
 }
 
+void HewnUVCanvas::_step_changed(double value) {
+	queue_redraw();
+}
+
+void HewnUVCanvas::_refresh_resolution() {
+	Vector2 tiling;
+	const Vector2i size = _resolution(plugin ? plugin->get_edited() : nullptr, tiling);
+	const String label = String::num_int64(size.x) + String::chr(0x00d7) + String::num_int64(size.y) + " " + String::chr(0x25be);
+	for (Button *button : { resolution_button, pack_resolution }) {
+		if (button && button->get_text() != label) button->set_text(label);
+	}
+	if (resolution_popup) {
+		resolution_auto->set_pressed_no_signal(auto_size);
+		resolution_width->set_value_no_signal(size.x);
+		resolution_height->set_value_no_signal(size.y);
+	}
+}
+
+void HewnUVCanvas::_open_resolution(Button *anchor) {
+	if (!resolution_popup) {
+		resolution_popup = memnew(PopupPanel);
+		resolution_popup->set_name("UVResolutionPopup");
+		add_child(resolution_popup);
+		auto box = memnew(VBoxContainer);
+		resolution_popup->add_child(box);
+		resolution_auto = memnew(CheckBox);
+		resolution_auto->set_name("UVResolutionAuto");
+		resolution_auto->set_text(T("Automatic from Texture"));
+		resolution_auto->connect("toggled", callable_mp(this, &HewnUVCanvas::_set_auto_size));
+		box->add_child(resolution_auto);
+		auto grid = memnew(GridContainer);
+		grid->set_columns(2);
+		box->add_child(grid);
+		auto dimension = [&](const String &name) {
+			auto label = memnew(Label);
+			label->set_text(T(name));
+			grid->add_child(label);
+			auto field = memnew(SpinBox);
+			field->set_name("UVResolution" + name);
+			field->set_min(1);
+			field->set_max(65536);
+			field->set_step(1);
+			field->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+			field->connect("value_changed", callable_mp(this, &HewnUVCanvas::_size_changed));
+			grid->add_child(field);
+			return field;
+		};
+		resolution_width = dimension("Width");
+		resolution_height = dimension("Height");
+	}
+	_refresh_resolution();
+	resolution_popup->reset_size();
+	resolution_popup->popup(Rect2i(Vector2i(anchor->get_screen_position() + Vector2(0, anchor->get_size().y)), Vector2i()));
+}
+
+void HewnUVCanvas::_set_auto_size(bool enabled) {
+	auto_size = enabled;
+	if (!enabled) manual_size = Vector2i(resolution_width->get_value(), resolution_height->get_value());
+	_resolution_changed();
+}
+
+void HewnUVCanvas::_size_changed(double value) {
+	_set_auto_size(false);
+}
+
+void HewnUVCanvas::_resolution_changed() {
+	_refresh_resolution();
+	if (pack_panel && pack_panel->is_visible()) _on_pack_option(0);
+	queue_redraw();
+}
+
 void HewnUVCanvas::_on_channel(int p_index) {
 	channel = CLAMP(p_index, 0, 1);
+	synced_key = 0;
 	sel.clear();
 	queue_redraw();
 }
@@ -1118,9 +1218,7 @@ void HewnUVCanvas::on_snap_button() {
 	if (!pp || !snap_button) {
 		return;
 	}
-	plugin->dock->uv_pixel_snap->show();
-	pp->reset_size();
-	pp->popup(Rect2i(Vector2i(snap_button->get_screen_position() + Vector2(0, snap_button->get_size().y)), Vector2i()));
+	plugin->dock->_popup_under(pp, snap_button);
 }
 
 void HewnUVCanvas::set_uv_mode(int p_mode) {
@@ -1184,7 +1282,7 @@ void HewnUVCanvas::on_menu(int p_id) {
 				PopupMenu *pm = mb->get_popup();
 				for (int j = 0; j < pm->get_item_count(); j++) {
 					const int id = pm->get_item_id(j);
-					if (id >= 1100 && id < 1200) {
+					if (id >= 1099 && id < 1200) {
 						pm->set_item_checked(j, id - 1100 == grid_div);
 					} else if (id == 1200) {
 						pm->set_item_checked(j, sync_selection);
@@ -1212,7 +1310,7 @@ void HewnUVCanvas::on_menu(int p_id) {
 		}
 		return;
 	}
-	if (p_id >= 1100 && p_id < 1200) {
+	if (p_id >= 1099 && p_id < 1200) {
 		grid_div = p_id - 1100;
 	} else if (p_id == 1200) {
 		sync_selection = !sync_selection;
@@ -1261,6 +1359,7 @@ void HewnUVCanvas::on_menu(int p_id) {
 	} else if (p_id == 101) {
 		frame_all();
 	} else if (n && p_id >= 200 && p_id <= 204) {
+		const auto before = sel;
 		const std::vector<int> faces = _shown_faces(n);
 		if (p_id == 200 || p_id == 202) {
 			std::set<uint64_t> all;
@@ -1280,9 +1379,7 @@ void HewnUVCanvas::on_menu(int p_id) {
 		} else {
 			_select_linked(n, p_id == 204);
 		}
-		if (sync_selection) {
-			_sync_to_3d(n);
-		}
+		_commit_selection(n, before);
 	} else if (p_id == 400 || p_id == 401) {
 		_pack(p_id == 400);
 	} else if (p_id >= 402 && p_id <= 406) {
@@ -1307,6 +1404,7 @@ void HewnUVCanvas::on_menu(int p_id) {
 
 void HewnUVCanvas::_on_sync_button(bool p_on) {
 	sync_selection = p_on;
+	synced_key = 0;
 	sel.clear();
 	queue_redraw();
 }
@@ -1325,6 +1423,41 @@ uint64_t HewnUVCanvas::_sel3d_key(HewnMesh3D *p_n, int p_mode) {
 		mix(hewn::ekey(e));
 	}
 	return key;
+}
+
+void HewnUVCanvas::_commit_selection(HewnMesh3D *n, const std::set<uint64_t> &before) {
+	if (before == sel) return;
+	const bool sync = sync_selection && plugin->mode != HewnEditorPlugin::MODE_OBJECT;
+	const Dictionary old_3d = sync ? n->get_selection_state() : Dictionary();
+	if (sync) _sync_to_3d(n);
+	auto packed = [](const std::set<uint64_t> &loops) {
+		PackedInt64Array keys;
+		keys.resize(loops.size());
+		int64_t *out = keys.ptrw();
+		for (uint64_t k : loops) *out++ = int64_t(k);
+		return keys;
+	};
+	auto *ur = plugin->get_undo_redo();
+	ur->create_action("Hewn: Select UVs", UndoRedo::MERGE_DISABLE, n, false, false);
+	if (sync) {
+		ur->add_do_method(n, "set_selection_state", n->get_selection_state());
+		ur->add_undo_method(n, "set_selection_state", old_3d);
+	}
+	ur->add_do_method(this, "_restore_uv_selection", n->get_instance_id(), channel, packed(sel));
+	ur->add_undo_method(this, "_restore_uv_selection", n->get_instance_id(), channel, packed(before));
+	ur->commit_action(false);
+}
+
+void HewnUVCanvas::_restore_uv_selection(uint64_t id, int uv_channel, const PackedInt64Array &loops) {
+	HewnMesh3D *n = _mesh();
+	if (!n || n->get_instance_id() != id || channel != uv_channel) return;
+	const auto &faces = n->get_data().faces;
+	sel.clear();
+	for (uint64_t k : loops) {
+		const int f = loop_face(k), i = loop_corner(k);
+		if (f >= 0 && f < (int)faces.size() && i >= 0 && i < faces[f].size()) sel.insert(k);
+	}
+	queue_redraw();
 }
 
 void HewnUVCanvas::_sync_to_3d(HewnMesh3D *p_n) {
@@ -1398,6 +1531,7 @@ void HewnUVCanvas::_process(double p_delta) {
 	}
 	if (key != seen_key) {
 		seen_key = key;
+		_refresh_resolution();
 		queue_redraw();
 	}
 	// Pack's panel: while its pack is the last step
@@ -1456,11 +1590,17 @@ void HewnUVCanvas::_show_pack_panel() {
 		pack_contour_check = toggle("Pack by Shape");
 		pack_contour_check->set_name("UVPackContour");
 		pack_quality_field = memnew(SpinBox);
+		pack_quality_field->set_name("UVPackQuality");
 		pack_quality_field->set_min(1);
 		pack_quality_field->set_max(3);
 		pack_quality_field->set_step(1);
 		pack_quality_field->connect("value_changed",callable_mp(this,&HewnUVCanvas::_on_pack_option));
 		row("Packing Quality",pack_quality_field);
+		pack_resolution = memnew(Button);
+		pack_resolution->set_name("UVPackResolution");
+		pack_resolution->set_focus_mode(FOCUS_NONE);
+		pack_resolution->connect("pressed", callable_mp(this, &HewnUVCanvas::_open_resolution).bind(pack_resolution));
+		row("UV Resolution", pack_resolution);
 		pack_snap_check = toggle("Snap to Pixels");
 		pack_snap_check->set_name("UVPackSnap");
 		pack_pixels_check = toggle("Margin in Pixels");
@@ -1492,6 +1632,7 @@ void HewnUVCanvas::_show_pack_panel() {
 		localize(pack_panel);
 		add_child(pack_panel);
 	}
+	_refresh_resolution();
 	pack_rotate_check->set_pressed_no_signal(pack_rotate);
 	pack_scale_check->set_pressed_no_signal(pack_scale);
 	density_check->set_pressed_no_signal(pack_density_on);
@@ -1679,9 +1820,7 @@ void HewnUVCanvas::_draw() {
 				const Color c = hewn::unwrap::stretch_color(t);
 				cols.push_back(Color(c.r, c.g, c.b, stretch_opacity));
 			}
-			for (int i = 1; i + 1 < pts.size(); i++) {
-				draw_polygon(PackedVector2Array({ pts[0], pts[i], pts[i + 1] }), PackedColorArray({ cols[0], cols[i], cols[i + 1] }));
-			}
+			if (poly_drawable(pts)) draw_polygon(pts, cols);
 		}
 	}
 	if (show_similar) {
@@ -1697,9 +1836,7 @@ void HewnUVCanvas::_draw() {
 				for (int i = 0; i < m.faces[f].size(); i++) {
 					pts.push_back(to_screen(_loop_uv(n, f, i)));
 				}
-				for (int i = 1; i + 1 < pts.size(); i++) {
-					draw_colored_polygon(PackedVector2Array({ pts[0], pts[i], pts[i + 1] }), c);
-				}
+				if (poly_drawable(pts)) draw_colored_polygon(pts, c);
 			}
 		}
 	}
@@ -1710,9 +1847,7 @@ void HewnUVCanvas::_draw() {
 			for (int i = 0; i < m.faces[f].size(); i++) {
 				pts.push_back(to_screen(_loop_uv(n, f, i)));
 			}
-			for (int i = 1; i + 1 < pts.size(); i++) {
-				draw_colored_polygon(PackedVector2Array({ pts[0], pts[i], pts[i + 1] }), st.face_sel);
-			}
+			if (poly_drawable(pts)) draw_colored_polygon(pts, st.face_sel);
 		}
 	}
 	// the wires: the plain ones first, the selected ones (and a selected point's) over them, so they show where corners
@@ -1887,6 +2022,7 @@ void HewnUVCanvas::_gui_input(const Ref<InputEvent> &p_event) {
 				press_shift = mb->is_shift_pressed();
 				press_ctrl = mb->is_ctrl_pressed();
 			} else if (pressed) {
+				const auto before = sel;
 				pressed = false;
 				if (boxing) {
 					boxing = false;
@@ -1913,9 +2049,7 @@ void HewnUVCanvas::_gui_input(const Ref<InputEvent> &p_event) {
 						}
 					}
 				}
-				if (sync_selection) {
-					_sync_to_3d(n);
-				}
+				_commit_selection(n, before);
 				queue_redraw();
 			}
 			accept_event();
@@ -1945,7 +2079,8 @@ void HewnUVCanvas::_gui_input(const Ref<InputEvent> &p_event) {
 			}
 			if (!hit.empty() && !press_shift && !press_ctrl) {
 				if (!on_sel) {
-					sel = hit;
+					sel.swap(hit);
+					_commit_selection(n, hit);
 				}
 				pressed = false;
 				_start_xf(XF_MOVE, true);
@@ -1965,6 +2100,12 @@ void HewnUVCanvas::_gui_input(const Ref<InputEvent> &p_event) {
 	const bool ctrl = k->is_ctrl_pressed() || k->is_meta_pressed(), shift = k->is_shift_pressed(), alt = k->is_alt_pressed();
 	if (xf == XF_NONE && plugin && !plugin->hotkeys_on) {
 		return; // (Editor Settings > Hewn > Interface: Hewn's keys off)
+	}
+	if ((code == KEY_BRACKETLEFT || code == KEY_BRACKETRIGHT) && !ctrl && !shift && !alt) {
+		uv_step->set_value(uv_step->get_value() * (code == KEY_BRACKETRIGHT ? 2.0 : 0.5));
+		if (xf != XF_NONE) _update_xf(false);
+		accept_event();
+		return;
 	}
 	if (xf != XF_NONE) {
 		if (code == KEY_ESCAPE) {

@@ -270,9 +270,10 @@ void HewnUVCanvas::run_uv_op(const String &p_op) {
 		hewn::unwrap::Layout current;
 		for (int f : shown) for (int i = 0; i < m.faces[f].size(); ++i) current[f].push_back(_loop_uv(n,f,i));
 		auto bad = hewn::unwrap::problems(m,shown,current,plugin->op_param("auto_unwrap","distortion"));
+		const auto before = sel;
 		sel.clear();
 		for (int f : bad) for (int i = 0; i < m.faces[f].size(); ++i) sel.insert(lkey(f,i));
-		if (sync_selection) _sync_to_3d(n);
+		_commit_selection(n, before);
 		queue_redraw();
 		return;
 	}
@@ -318,6 +319,7 @@ void HewnUVCanvas::run_uv_op(const String &p_op) {
 		for (size_t k = 0; k < is.size(); k++) {
 			groups[find((int)k)].push_back((int)k);
 		}
+		const auto before = sel;
 		sel.clear();
 		for (const auto &g : groups) {
 			if (g.second.size() >= 2) {
@@ -328,6 +330,7 @@ void HewnUVCanvas::run_uv_op(const String &p_op) {
 				}
 			}
 		}
+		_commit_selection(n, before);
 		queue_redraw();
 		return;
 	}

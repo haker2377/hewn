@@ -1476,7 +1476,13 @@ void HewnDock::_on_cut_tab_value(double p_unused) {
 }
 
 void HewnDock::_popup_under(PopupPanel *p_popup, Control *p_anchor) {
-	if (p_popup == snap_popup) uv_pixel_snap->hide();
+	if (p_popup == snap_popup) {
+		const bool uv = p_anchor != snap_target_button;
+		uv_pixel_snap->set_visible(uv);
+		// The first row is the 3D move step. UV has an independent step on its header.
+		snap_move->set_visible(!uv);
+		Object::cast_to<Control>(snap_move->get_parent()->get_child(0))->set_visible(!uv);
+	}
 	const Vector2 at = p_anchor->get_screen_position() + Vector2(0, p_anchor->get_size().y);
 	p_popup->reset_size();
 	// as the editor's own menus: the main window stays the active one (the keys still reach the popup)

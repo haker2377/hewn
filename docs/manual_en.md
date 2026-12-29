@@ -1266,6 +1266,8 @@ The Hewn UV dock: the UVs over the texture. UV / UV2 - in the header.
 - U - Automatic Unwrap chooses cuts and packs the islands.
 - U - Select UV Problems finds overlaps, flipped faces and distortion.
 - P / Alt+P - pin / unpin vertices. Live Unwrap updates the island as you move pinned vertices.
+- [ and ] - halve or double the UV snap step. Enter a fraction such as 1/24 next to the magnet.
+- Set the texture size next to the step or in Pack Islands. The assigned texture supplies the default size.
 - Ctrl+P - pack islands. Pack by Shape can place islands inside holes.
 - Snap to Pixels aligns one corner of each island to a pixel corner. Set Pixel Density in px/m.
 - Enable Use Pack Islands Settings for automatic unwrapping. For manual snapping, choose Pixels in the magnet menu.
