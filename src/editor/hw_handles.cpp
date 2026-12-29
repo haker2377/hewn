@@ -693,6 +693,8 @@ void HewnEditorPlugin::_draw_over_viewport(Control *p_overlay, Camera3D *cam) {
 	}
 	if (active_tool() == TOOLCOL_EXTRUDE) {
 		_extrude_arrow(cam, mouse_pos, p_overlay);
+	} else if (active_tool() == TOOLCOL_INSET || active_tool() == TOOLCOL_BEVEL) {
+		if (modal == MODAL_NONE) _width_handle(cam, mouse_pos, p_overlay);
 	} else {
 		_draw_handles(p_overlay, cam);
 	}

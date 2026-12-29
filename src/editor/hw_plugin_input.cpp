@@ -1041,6 +1041,8 @@ int32_t HewnEditorPlugin::_input_impl(Camera3D *p_camera, const Ref<InputEvent> 
 			}
 			if (active_tool() == TOOLCOL_EXTRUDE) {
 				drag_axis = !press_alt && _extrude_arrow(p_camera, press_pos) ? 0 : -1;
+			} else if (active_tool() == TOOLCOL_INSET || active_tool() == TOOLCOL_BEVEL) {
+				drag_axis = !press_alt && _width_handle(p_camera, press_pos) ? 0 : -1;
 			} else {
 				drag_axis = press_alt ? -1 : _handle_hit(p_camera, press_pos);
 			}
@@ -1115,6 +1117,13 @@ int32_t HewnEditorPlugin::_input_impl(Camera3D *p_camera, const Ref<InputEvent> 
 				if (_begin_extrude_drag(p_camera)) {
 					_update_extrude_drag(p_camera, snap_increment_on(mm->is_ctrl_pressed() || mm->is_meta_pressed()));
 					return AFTER_GUI_INPUT_STOP;
+				}
+				drag = DRAG_BOX;
+			} else if (active_tool() == TOOLCOL_INSET || active_tool() == TOOLCOL_BEVEL) {
+				if (_selection_drag_hit(p_camera)) {
+					if (edit_tool == TOOLCOL_INSET) _start_inset(p_camera, true);
+					else _start_bevel(p_camera, true);
+					if (modal != MODAL_NONE) return AFTER_GUI_INPUT_STOP;
 				}
 				drag = DRAG_BOX;
 			} else if (drag_axis >= 0) {

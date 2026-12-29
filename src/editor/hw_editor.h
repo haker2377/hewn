@@ -863,6 +863,10 @@ public:
 	Button *show_gizmo = nullptr;
 	// the Box Cutter's settings in the header while it is the active tool (the same as the Edit tab's)
 	Control *cutter_bar = nullptr;
+	Control *inset_controls = nullptr, *bevel_controls = nullptr;
+	CheckBox *inset_each = nullptr, *inset_outset = nullptr, *inset_boundary = nullptr, *inset_even = nullptr;
+	SpinBox *bevel_count = nullptr;
+	CheckBox *bevel_clamp = nullptr, *bevel_harden = nullptr;
 	Control *cut_controls = nullptr, *extrude_controls = nullptr;
 	OptionButton *extrude_kind = nullptr;
 	CheckBox *extrude_even = nullptr, *extrude_flip = nullptr;
@@ -916,6 +920,7 @@ public:
 	void _on_curve_op(int p_id);
 	// tool column at the left of the viewport (collapsible)
 	PanelContainer *tool_column = nullptr;
+	ScrollContainer *tool_scroll = nullptr;
 	VBoxContainer *tool_body = nullptr;
 	Button *tool_collapse = nullptr;
 	Button *tool_buttons[48] = {}; // (by ToolId; which ones show depends on the mode)
@@ -1518,6 +1523,7 @@ private:
 	std::vector<hewn::Edge> modal_edges;
 	float modal_scale_k = 1.0f; // world units per pixel of mouse distance
 	int bevel_segments = 1;
+	bool width_drag = false;
 	bool inset_individual = false;
 	hewn::ops::InsetOptions _inset_options(float p_amount); // the Inset panel's options (the modal: its I / O / B too)
 	// final values of the modal operation (replayed through run_op on confirm)
@@ -1713,7 +1719,9 @@ private:
 	void _apply_select_linked();
 	void _separate(const String &p_how);
 	enum ExtrudeKind { EX_NORMAL, EX_NORMALS, EX_INDIVIDUAL, EX_FREE, EX_CURSOR };
-	bool extrude_tool = false;
+	int edit_tool = TOOLCOL_SELECT;
+	bool _selection_drag_hit(Camera3D *cam);
+	bool _width_handle(Camera3D *cam, Vector2 pos, Control *overlay = nullptr);
 	int drag_extrude_kind = EX_NORMAL;
 	bool extrude_even = false, extrude_flip = false;
 	float extrude_distance = 0;
@@ -2480,8 +2488,8 @@ private:
 	bool _moving_node(const Node *p_node) const;
 	void _start_extrude(Camera3D *p_cam);
 	void _start_duplicate(Camera3D *p_cam);
-	void _start_bevel(Camera3D *p_cam);
-	void _start_inset(Camera3D *p_cam);
+	void _start_bevel(Camera3D *p_cam, bool from_drag = false);
+	void _start_inset(Camera3D *p_cam, bool from_drag = false);
 	void _start_snap(Camera3D *p_cam);
 	Modal snap_kind = MODAL_MOVE; // B: the transform the picked base point drives (move / rotate / scale)
 	void _apply_snap_base(const Vector3 &p_target, const String &p_constraint);
@@ -2626,6 +2634,8 @@ public:
 		TOOLCOL_TP_PENCIL,
 		TOOLCOL_EXTRUDE,
 		TOOLCOL_TP_NORMAL,
+		TOOLCOL_INSET,
+		TOOLCOL_BEVEL,
 		TOOLCOL_COUNT,
 	};
 	bool tool_shown(int p_tool) const; // the tools of the mode (object / edit / vertex paint)

@@ -1341,6 +1341,36 @@ void HewnDock::_build_toolbar() {
 		extrude_flip = memnew(CheckBox);
 		extrude_flip->set_text("Flip Normals");
 		ex->add_child(extrude_flip);
+		auto tool_row = [&](Control *&controls, const String &title) {
+			HBoxContainer *row = block();
+			controls = Object::cast_to<Control>(row->get_parent());
+			toolbar->remove_child(controls);
+			crow->add_child(controls);
+			controls->hide();
+			Label *label = memnew(Label);
+			label->set_text(title);
+			row->add_child(label);
+			return row;
+		};
+		auto toggle = [](HBoxContainer *row, const String &text, bool on = false) {
+			CheckBox *box = memnew(CheckBox);
+			box->set_text(text);
+			box->set_pressed(on);
+			row->add_child(box);
+			return box;
+		};
+		HBoxContainer *ins = tool_row(inset_controls, "Inset");
+		inset_each = toggle(ins, "Individual");
+		inset_each->set_name("InsetIndividual");
+		inset_outset = toggle(ins, "Outset");
+		inset_boundary = toggle(ins, "Boundary", true);
+		inset_even = toggle(ins, "Offset Even", true);
+		HBoxContainer *bev = tool_row(bevel_controls, "Bevel");
+		bevel_count = spin(bev, "Segments", 1, 64, 1, 1);
+		bevel_count->set_name("BevelSegments");
+		bevel_count->set_allow_greater(false);
+		bevel_clamp = toggle(bev, "Clamp Overlap");
+		bevel_harden = toggle(bev, "Harden Normals");
 		cutter_bar = cr;
 		hdr_cut_shape = memnew(OptionButton);
 		for (const char *it : { "Box", "Circle", "Polygon" }) {
@@ -1560,21 +1590,28 @@ void HewnDock::_build_tool_column() {
 	tool_column->add_child(v);
 	tool_body = memnew(VBoxContainer);
 	tool_body->add_theme_constant_override("separation", 6);
-	v->add_child(tool_body);
+	tool_scroll = memnew(ScrollContainer);
+	tool_scroll->set_name("HewnToolScroll");
+	tool_scroll->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
+	tool_scroll->set_vertical_scroll_mode(ScrollContainer::SCROLL_MODE_SHOW_NEVER);
+	tool_scroll->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	tool_scroll->add_theme_stylebox_override("panel", memnew(StyleBoxEmpty));
+	v->add_child(tool_scroll);
+	tool_scroll->add_child(tool_body);
 	const int TOOLCOL_N = HewnEditorPlugin::TOOLCOL_COUNT;
 	static const char *icons[HewnEditorPlugin::TOOLCOL_COUNT] = { "tool_select", "cursor", "tool_ruler", "tool_knife", "tool_loopcut", "tool_cutter", "tool_bisect", "tool_spin",
 		"tool_select_circle", "tool_lasso", "tool_paint", "tool_pencil", "tool_fill", "tool_picker", "tool_normals", "sc_draw", "sc_smooth", "sc_flatten",
 		"sc_grab", "sc_noise", "sc_terrace", "sc_pinch", "sc_inflate", "sc_crease", "sc_density", "scatter_add", "scatter_erase", "scatter_thin", "tool_pencil", "tool_clip",
-		"tool_paint", "tp_erase", "tp_blur", "tool_fill", "tool_picker", "tool_paint", "wp_add", "wp_sub", "sc_smooth", "tool_picker", "tool_pencil", "tool_extrude", "tool_normals" };
+		"tool_paint", "tp_erase", "tp_blur", "tool_fill", "tool_picker", "tool_paint", "wp_add", "wp_sub", "sc_smooth", "tool_picker", "tool_pencil", "tool_extrude", "tool_normals", "tool_inset", "tool_bevel" };
 	static const char *tips[HewnEditorPlugin::TOOLCOL_COUNT] = { "Select Box", "3D Cursor (Shift+RMB)", "Ruler (Shift+M)", "Knife (K)", "Loop Cut (Ctrl+R)", "Box Cutter", "Bisect", "Spin",
 		"Select Circle", "Select Lasso", "Brush", "Pencil", "Paint Fill", "Eyedropper", "Normals", "Draw (Ctrl: lower)", "Smooth (Shift in any brush)",
 		"Flatten (Ctrl: to the height where the stroke began)", "Grab", "Noise", "Terrace", "Pinch (Ctrl: spread)", "Inflate (Ctrl: deflate)",
 		"Sharp Edge (Ctrl: a ridge)", "Density (the detail of the dynamic topology)", "Scatter Brush (Ctrl: erase, Shift: thin)", "Scatter Erase", "Scatter Thin",
 		"Draw Curve (a stroke from the 3D cursor's plane or on the surfaces)", "Clip (Alt+X): click 2 or 3 points, the plane through them cuts",
 		"Draw (B; Ctrl+click: eyedropper)", "Erase (E): a Detail layer see-through, the albedo as it was", "Blur", "Fill: the piece of the surface clicked", "Eyedropper",
-		"Draw: toward the weight (Ctrl+click: the bone there)", "Add the weight", "Subtract the weight", "Smooth the weights", "Sample: the weight under the click", "Pencil", "Extrusion", "Normal Brush" };
+		"Draw: toward the weight (Ctrl+click: the bone there)", "Add the weight", "Subtract the weight", "Smooth the weights", "Sample: the weight under the click", "Pencil", "Extrusion", "Normal Brush", "Inset", "Bevel" };
 	// (the order in the column: the sculpt tools, the paint tools, the selection ones, then the rest)
-	static const int order[HewnEditorPlugin::TOOLCOL_COUNT] = { 25, 26, 27, 28, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 30, 40, 42, 31, 32, 33, 34, 35, 36, 37, 38, 39, 10, 11, 12, 13, 14, 0, 8, 9, 1, 41, 2, 3, 4, 5, 6, 29, 7 };
+	static const int order[HewnEditorPlugin::TOOLCOL_COUNT] = { 25, 26, 27, 28, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 30, 40, 42, 31, 32, 33, 34, 35, 36, 37, 38, 39, 10, 11, 12, 13, 14, 0, 8, 9, 1, 41, HewnEditorPlugin::TOOLCOL_INSET, HewnEditorPlugin::TOOLCOL_BEVEL, 2, 3, 4, 5, 6, 29, 7 };
 	for (int oi = 0; oi < TOOLCOL_N; oi++) {
 		const int i = order[oi];
 		PanelContainer *bl = block(tool_body);
@@ -1654,6 +1691,7 @@ void HewnDock::_on_tool_button(int p_tool) {
 void HewnDock::_on_collapse_tools() {
 	const bool show = !tool_body->is_visible();
 	tool_body->set_visible(show);
+	tool_scroll->set_visible(show);
 	// folded: only a small faint tab at the left edge of the view, its chevron right
 	_set_tab(tool_collapse, Object::cast_to<Control>(tool_collapse->get_parent()), !show, true);
 	tool_collapse->set_button_icon(icon(show ? "chevron_left" : "chevron_right"));

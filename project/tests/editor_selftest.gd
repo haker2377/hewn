@@ -2362,6 +2362,90 @@ func _test_mesh_selection(scene: Node) -> void:
 	await frames(3)
 
 
+func _test_inset_bevel_tools(scene: Node) -> void:
+	var m := HewnMesh3D.new()
+	scene.add_child(m)
+	m.owner = scene
+	m.shape = 1
+	await select_node(m)
+	await key(KEY_TAB)
+	await key(KEY_3)
+	var base := EditorInterface.get_base_control()
+	var ins := base.find_child("Tool43", true, false) as Button
+	var bev := base.find_child("Tool44", true, false) as Button
+	var segments := base.find_child("BevelSegments", true, false) as SpinBox
+	var individual := base.find_child("InsetIndividual", true, false) as CheckBox
+	var scroll := base.find_child("HewnToolScroll", true, false) as ScrollContainer
+	var body := scroll.get_child(0) as Control
+	var old_min := body.custom_minimum_size
+	body.custom_minimum_size.y = surf.size.y * 2
+	await frames(6)
+	var over_tools := scroll.get_global_rect().get_center() - surf.get_global_rect().position
+	await move(over_tools)
+	await button(over_tools, MOUSE_BUTTON_WHEEL_DOWN, true)
+	await button(over_tools, MOUSE_BUTTON_WHEEL_DOWN, false)
+	check(scroll.scroll_vertical > 0, "Mouse wheel scrolls overflowing tools")
+	scroll.scroll_vertical = 0
+	body.custom_minimum_size = old_min
+	await frames(4)
+	var saved := segments.value
+	var count := m.get_face_count()
+	var f := visible_face(m)
+	var p := sp(m, m.get_face_center(f))
+	var delta := Vector2(16, 8)
+	ins.pressed.emit()
+	await frames(3)
+	check(individual.is_visible_in_tree(), "Inset settings in face mode")
+	await click(p)
+	await button(p, MOUSE_BUTTON_LEFT, true)
+	await move(p + delta, false, MOUSE_BUTTON_MASK_LEFT)
+	check(m.get_face_count() == count + 4, "Inset preview")
+	await key(KEY_ESCAPE)
+	await button(p + delta, MOUSE_BUTTON_LEFT, false)
+	check(m.get_face_count() == count, "Escape cancels inset")
+	await drag(p, p + delta)
+	check(m.get_face_count() == count + 4 and ins.button_pressed, "Inset on release")
+	await undo(m)
+	check(m.get_face_count() == count, "Undo inset")
+	bev.pressed.emit()
+	await frames(3)
+	check(segments.is_visible_in_tree() and not individual.is_visible_in_tree(), "Bevel settings")
+	segments.value = 2
+	var ring := p + Vector2.RIGHT * 32 * EditorInterface.get_editor_scale()
+	await drag(ring, ring + delta)
+	check(m.get_face_count() > count + 4 and bev.button_pressed, "Segmented bevel from the ring")
+	await undo(m)
+	await key(KEY_2)
+	check(not ins.is_visible_in_tree(), "Inset only in face mode")
+	var verts := m.get_face(f)
+	var v := m.get_vertex(verts[0])
+	var edge := sp(m, (v + m.get_vertex(verts[1])) * 0.5)
+	await click(edge)
+	await drag(edge, edge + delta)
+	check(m.get_face_count() > count, "Bevel selected edge")
+	await undo(m)
+	await key(KEY_1)
+	var start := sp(m, v)
+	await click(start)
+	await drag(start, start + delta)
+	check(m.get_face_count() == count + 1, "Bevel selected vertex")
+	await undo(m)
+	check(m.get_face_count() == count, "Undo vertex bevel")
+	await key(KEY_2)
+	await click(edge)
+	await key(KEY_B, false, true)
+	await move(edge + delta)
+	var preview := m.get_face_count()
+	await click(edge + delta)
+	check(preview > count and m.get_face_count() == preview, "Ctrl+B matches edge preview after vertex bevel")
+	await undo(m)
+	segments.value = saved
+	base.find_child("Tool0", true, false).pressed.emit()
+	await key(KEY_TAB)
+	m.queue_free()
+	await frames(3)
+
+
 func _test_extrude_tool(scene: Node) -> void:
 	var m := HewnMesh3D.new()
 	scene.add_child(m)
@@ -10101,6 +10185,7 @@ func _run() -> void:
 	await _test_push_limits(scene)
 	await _test_mesh_selection(scene)
 	await _test_extrude_tool(scene)
+	await _test_inset_bevel_tools(scene)
 	# Texture creation notifications can intercept later simulated clicks in a small viewport.
 	var toaster := EditorInterface.get_editor_toaster()
 	var show_notifications := toaster.visible if toaster else false

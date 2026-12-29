@@ -557,7 +557,7 @@ void HewnEditorPlugin::_start_duplicate(Camera3D *p_cam) {
 	modal_origin = 2;
 }
 
-void HewnEditorPlugin::_start_bevel(Camera3D *p_cam) {
+void HewnEditorPlugin::_start_bevel(Camera3D *p_cam, bool from_drag) {
 	HewnMesh3D *n = get_edited();
 	if (!n) {
 		return;
@@ -584,8 +584,12 @@ void HewnEditorPlugin::_start_bevel(Camera3D *p_cam) {
 			}
 		}
 	}
-	if (edges.empty()) {
-		return;
+	const bool vertices = from_drag && mode == MODE_VERTEX;
+	if (vertices ? s.verts.empty() : edges.empty()) return;
+	width_drag = from_drag;
+	if (from_drag) {
+		set_op_param("bevel", "clamp_overlap", dock->bevel_clamp->is_pressed());
+		set_op_param("bevel", "harden_normals", dock->bevel_harden->is_pressed());
 	}
 	begin_edit("Bevel");
 	modal_backup = m;
@@ -593,7 +597,7 @@ void HewnEditorPlugin::_start_bevel(Camera3D *p_cam) {
 	modal_edges = edges;
 	const Transform3D g = n->get_global_transform();
 	Vector3 c;
-	std::vector<int> vs = hewn::sel::verts_of_edges(edges);
+	std::vector<int> vs = vertices ? s.verts : hewn::sel::verts_of_edges(edges);
 	for (int v : vs) {
 		c += g.xform(m.pos[v]);
 	}
@@ -604,14 +608,15 @@ void HewnEditorPlugin::_start_bevel(Camera3D *p_cam) {
 	// (so alike for a big object far away and a small one near)
 	bevel_d0 = mouse_pos.distance_to(p_cam->unproject_position(modal_pivot));
 	modal_scale_k = _world_per_pixel(p_cam, modal_pivot);
-	bevel_segments = MAX(1, (int)op_param("bevel", "segments"));
+	bevel_segments = from_drag ? (int)dock->bevel_count->get_value() : MAX(1, (int)op_param("bevel", "segments"));
 	modal_num = "";
 	modal_trackball = false;
 	modal_axis = -1;
 	modal_object = false;
 	modal = MODAL_BEVEL;
 	drag = DRAG_NONE;
-	_update_modal(p_cam, false, false);
+	if (from_drag) modal_mouse0 = press_pos;
+	_update_modal(p_cam, from_drag && snap_increment_on(false), false);
 }
 
 hewn::ops::InsetOptions HewnEditorPlugin::_inset_options(float p_amount) {
@@ -629,10 +634,17 @@ hewn::ops::InsetOptions HewnEditorPlugin::_inset_options(float p_amount) {
 	return o;
 }
 
-void HewnEditorPlugin::_start_inset(Camera3D *p_cam) {
+void HewnEditorPlugin::_start_inset(Camera3D *p_cam, bool from_drag) {
 	HewnMesh3D *n = get_edited();
 	if (!n || n->selection.faces.empty()) {
 		return;
+	}
+	width_drag = from_drag;
+	if (from_drag) {
+		inset_individual = dock->inset_each->is_pressed();
+		set_op_param("inset", "outset", dock->inset_outset->is_pressed());
+		set_op_param("inset", "boundary", dock->inset_boundary->is_pressed());
+		set_op_param("inset", "even", dock->inset_even->is_pressed());
 	}
 	begin_edit("Inset");
 	set_op_param("inset", "depth", 0.0); // (a new inset starts flat; the panel sets the depth afterwards)
@@ -654,7 +666,8 @@ void HewnEditorPlugin::_start_inset(Camera3D *p_cam) {
 	modal_object = false;
 	modal = MODAL_INSET;
 	drag = DRAG_NONE;
-	_update_modal(p_cam, false, false);
+	if (from_drag) modal_mouse0 = press_pos;
+	_update_modal(p_cam, from_drag && snap_increment_on(false), false);
 }
 
 // B during G: pick the source point, then the target point. Points are averaged
@@ -1367,21 +1380,26 @@ void HewnEditorPlugin::_update_modal(Camera3D *p_cam, bool p_snap, bool p_magnet
 		_apply_positions(pos);
 		modal_label = vformat(T("Slide  %.3f  %s   (C: %s)"), t_val, slide_unclamped ? T("unclamped, edges locked") : T("clamped"), slide_unclamped ? T("clamp") : T("extend along the current edges"));
 	} else if (modal == MODAL_BEVEL) {
-		float amount = has_num ? num : snapf(MAX(0.0f, mouse_pos.distance_to(sp) - bevel_d0) * modal_scale_k, sm > 0.0f ? sm * 0.1f : 0.0f);
+		const float pixels = width_drag ? mouse_pos.distance_to(modal_mouse0) : MAX(0.0f, mouse_pos.distance_to(sp) - bevel_d0);
+		float amount = has_num ? num : snapf(pixels * modal_scale_k, sm > 0.0f ? sm * 0.1f : 0.0f);
 		amount = MAX(0.0f, amount);
 		hewn::Mesh &m = n->get_data();
 		m = modal_backup;
 		n->selection = modal_sel_backup;
 		const std::vector<Vector2> prof = (int)op_param("bevel", "profile_type") == 1 ? _bevel_profile()->to_vector() : std::vector<Vector2>();
-		std::vector<int> faces = hewn::ops::bevel_edges(m, modal_edges, amount, bevel_segments, false, prof.empty() ? nullptr : &prof, false, nullptr, false,
+		const bool vertices = width_drag && mode == MODE_VERTEX;
+		if (width_drag && !vertices) dock->bevel_count->set_value(bevel_segments);
+		std::vector<int> faces = vertices ? hewn::ops::bevel_vertices(m, modal_sel_backup.verts, amount) :
+				hewn::ops::bevel_edges(m, modal_edges, amount, bevel_segments, false, prof.empty() ? nullptr : &prof, false, nullptr, false,
 				(bool)op_param("bevel", "clamp_overlap"));
 		hewn::continue_uvs(m, faces, n->get_global_transform());
+		if (!vertices && (bool)op_param("bevel", "harden_normals")) hewn::ops::harden_normals(m, faces);
 		n->selection.clear();
 		n->selection.faces = faces;
 		hewn::remove_unused_vertices(m, &n->selection);
 		n->commit(true);
 		res_amount = amount;
-		modal_label = vformat(T("Bevel  width: %.4f  segments: %d   (wheel / +- segments)"), amount, bevel_segments);
+		modal_label = vertices ? vformat(T("%s  %.4f"), T("Bevel"), amount) : vformat(T("Bevel  width: %.4f  segments: %d   (wheel / +- segments)"), amount, bevel_segments);
 	} else if (modal == MODAL_VALUE) {
 		float value = has_num ? num : _value_from_mouse(p_cam);
 		if (p_snap && sm > 0.0f && value_op != "shear") {
@@ -1412,12 +1430,18 @@ void HewnEditorPlugin::_update_modal(Camera3D *p_cam, bool p_snap, bool p_magnet
 		res_amount = amount;
 		modal_label = vformat(T("%s  %.4f"), extrude_kind == 1 ? T("Extrude Along Normals") : T("Extrude Individual"), amount);
 	} else if (modal == MODAL_INSET) {
-		float amount = has_num ? num : snapf((modal_mouse0.distance_to(sp) - mouse_pos.distance_to(sp)) * modal_scale_k, sm > 0.0f ? sm * 0.1f : 0.0f);
+		const float pixels = width_drag ? mouse_pos.distance_to(modal_mouse0) : modal_mouse0.distance_to(sp) - mouse_pos.distance_to(sp);
+		float amount = has_num ? num : snapf(pixels * modal_scale_k, sm > 0.0f ? sm * 0.1f : 0.0f);
 		amount = MAX(0.0f, amount);
 		hewn::Mesh &m = n->get_data();
 		m = modal_backup;
 		n->selection = modal_sel_backup;
 		const hewn::ops::InsetOptions io = _inset_options(amount);
+		if (width_drag) {
+			dock->inset_each->set_pressed_no_signal(io.individual);
+			dock->inset_outset->set_pressed_no_signal(io.outset);
+			dock->inset_boundary->set_pressed_no_signal(io.boundary);
+		}
 		if (amount > 0.0f || io.depth != 0.0f) {
 			n->selection.faces = hewn::ops::inset_faces_ex(m, modal_sel_backup.faces, io);
 			n->selection.verts = hewn::sel::verts_of_faces(m, n->selection.faces);
@@ -1494,6 +1518,16 @@ void HewnEditorPlugin::_change_prop_radius(Camera3D *p_cam, float p_factor) {
 void HewnEditorPlugin::_confirm_modal() {
 	HewnMesh3D *n = get_edited();
 	const Modal was = modal;
+	if (width_drag && (was == MODAL_BEVEL || was == MODAL_INSET) && res_amount <= 0) {
+		_cancel_modal();
+		return;
+	}
+	if (was == MODAL_BEVEL) {
+		// Replay the same offset and target as the preview, even after a vertex bevel.
+		set_op_param("bevel", "affect", width_drag && mode == MODE_VERTEX ? 0 : 1);
+		set_op_param("bevel", "width_type", 0);
+	}
+	width_drag = false;
 	modal = MODAL_NONE;
 	modal_keep_on_cancel = false;
 	modal_snapped = false;
@@ -1623,6 +1657,7 @@ void HewnEditorPlugin::_confirm_modal() {
 
 void HewnEditorPlugin::_cancel_modal() {
 	HW_PROF("cancel_modal");
+	width_drag = false;
 	HewnMesh3D *n = get_edited();
 	if (n && modal_keep_on_cancel && editing && (modal == MODAL_MOVE || modal == MODAL_ROTATE || modal == MODAL_SCALE || modal == MODAL_SLIDE)) {
 		// cancelling the move after an extrude / duplicate / rip keeps the new geometry in place.
@@ -1687,7 +1722,11 @@ int32_t HewnEditorPlugin::_modal_input(Camera3D *p_cam, const Ref<InputEvent> &p
 	if (mb.is_valid()) {
 		const bool wheel = mb->get_button_index() == MOUSE_BUTTON_WHEEL_UP || mb->get_button_index() == MOUSE_BUTTON_WHEEL_DOWN;
 		if (!mb->is_pressed()) {
-			const bool wheel_used = modal == MODAL_BEVEL || ((modal == MODAL_MOVE || modal == MODAL_ROTATE || modal == MODAL_SCALE) && dock->prop_enabled->is_pressed() && !modal_object);
+			if (width_drag && mb->get_button_index() == MOUSE_BUTTON_LEFT) {
+				_confirm_modal();
+				return AFTER_GUI_INPUT_STOP;
+			}
+			const bool wheel_used = (modal == MODAL_BEVEL && !(width_drag && mode == MODE_VERTEX)) || ((modal == MODAL_MOVE || modal == MODAL_ROTATE || modal == MODAL_SCALE) && dock->prop_enabled->is_pressed() && !modal_object);
 			return wheel && !wheel_used ? AFTER_GUI_INPUT_PASS : AFTER_GUI_INPUT_STOP;
 		}
 		const MouseButton bi = mb->get_button_index();
@@ -1731,7 +1770,7 @@ int32_t HewnEditorPlugin::_modal_input(Camera3D *p_cam, const Ref<InputEvent> &p
 			refresh(mb->is_ctrl_pressed());
 			return AFTER_GUI_INPUT_STOP;
 		}
-		if (modal == MODAL_BEVEL && (bi == MOUSE_BUTTON_WHEEL_UP || bi == MOUSE_BUTTON_WHEEL_DOWN)) {
+		if (modal == MODAL_BEVEL && !(width_drag && mode == MODE_VERTEX) && (bi == MOUSE_BUTTON_WHEEL_UP || bi == MOUSE_BUTTON_WHEEL_DOWN)) {
 			bevel_segments = CLAMP(bevel_segments + (bi == MOUSE_BUTTON_WHEEL_UP ? 1 : -1), 1, 64);
 			refresh(false);
 			return AFTER_GUI_INPUT_STOP;
@@ -1878,7 +1917,7 @@ int32_t HewnEditorPlugin::_modal_input(Camera3D *p_cam, const Ref<InputEvent> &p
 		refresh(ctrl);
 		return AFTER_GUI_INPUT_STOP;
 	}
-	if (modal == MODAL_BEVEL && (code == KEY_EQUAL || code == KEY_KP_ADD || ((code == KEY_MINUS || code == KEY_KP_SUBTRACT) && modal_num.is_empty()))) {
+	if (modal == MODAL_BEVEL && !(width_drag && mode == MODE_VERTEX) && (code == KEY_EQUAL || code == KEY_KP_ADD || ((code == KEY_MINUS || code == KEY_KP_SUBTRACT) && modal_num.is_empty()))) {
 		bevel_segments = CLAMP(bevel_segments + ((code == KEY_EQUAL || code == KEY_KP_ADD) ? 1 : -1), 1, 64);
 		refresh(ctrl);
 		return AFTER_GUI_INPUT_STOP;

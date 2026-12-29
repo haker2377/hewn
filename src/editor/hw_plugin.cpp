@@ -544,7 +544,7 @@ void HewnEditorPlugin::_edit(Object *p_object) {
 	if (drag == DRAG_EXTRUDE) {
 		_finish_extrude_drag(false);
 	}
-	extrude_tool = false;
+	edit_tool = TOOLCOL_SELECT;
 	detached = false; // another node got selected: the selection is already where it should be
 	_clear_multi();
 	_check_brush_click(n);
@@ -722,8 +722,8 @@ void HewnEditorPlugin::set_mode(int p_mode) {
 	if (drag == DRAG_EXTRUDE) {
 		_finish_extrude_drag(false);
 	}
-	if (p_mode == MODE_OBJECT) {
-		extrude_tool = false;
+	if (p_mode == MODE_OBJECT || (edit_tool == TOOLCOL_INSET && p_mode != MODE_FACE)) {
+		edit_tool = TOOLCOL_SELECT;
 	}
 	const Mode old = mode;
 	Mode nm = (Mode)CLAMP(p_mode, 0, 3);
@@ -1095,12 +1095,18 @@ void HewnEditorPlugin::_layout_toolbar() {
 		// (folded: only the small arrow is left, above the zoom bar; it stays at the edge)
 		const bool col_open = dock->tool_body && dock->tool_body->is_visible();
 		// (folded: a small tab right at the left edge of the view)
-		const float cx = col_open ? _left_offset(surface, cy - sr.position.y, col->get_combined_minimum_size().y, tool_column_motion, -8.0f) : 0.0f;
+		Vector2 csize = col->get_combined_minimum_size();
+		if (col_open) {
+			const float height = dock->tool_body->get_combined_minimum_size().y;
+			const float room = MAX(0.0f, sr.get_end().y - cy - csize.y - 8.0f);
+			csize.y += MIN(height, room);
+			if (height <= room && dock->tool_scroll->get_v_scroll()) dock->tool_scroll->set_v_scroll(0);
+		}
+		const float cx = col_open ? _left_offset(surface, cy - sr.position.y, csize.y, tool_column_motion, -8.0f) : 0.0f;
 		const Vector2 cpos(sr.position.x + cx, cy);
 		if (col->get_global_position() != cpos) {
 			col->set_global_position(cpos);
 		}
-		const Vector2 csize = col->get_combined_minimum_size();
 		if (col->get_size() != csize) {
 			col->set_size(csize);
 		}
@@ -1122,6 +1128,7 @@ void HewnEditorPlugin::_layout_toolbar() {
 			}
 		}
 		if (resized) {
+			dock->tool_scroll->set_v_scroll(0);
 			col->reset_size();
 		}
 		const bool mesh_ok = get_edited() != nullptr;
@@ -1130,7 +1137,17 @@ void HewnEditorPlugin::_layout_toolbar() {
 		}
 		if (dock->cutter_bar) {
 			const bool ex = at == TOOLCOL_EXTRUDE;
-			dock->cut_controls->set_visible(!ex);
+			const bool ins = at == TOOLCOL_INSET;
+			const bool bev = at == TOOLCOL_BEVEL;
+			dock->cut_controls->set_visible(at == TOOLCOL_CUTTER);
+			dock->inset_controls->set_visible(ins);
+			dock->bevel_controls->set_visible(bev);
+			if (bev) {
+				const bool edges = mode != MODE_VERTEX;
+				Object::cast_to<Control>(dock->bevel_count->get_parent())->set_visible(edges);
+				dock->bevel_clamp->set_visible(edges);
+				dock->bevel_harden->set_visible(edges);
+			}
 			dock->extrude_controls->set_visible(ex);
 			if (ex) {
 				const bool faces = mode == MODE_FACE;
@@ -1143,7 +1160,7 @@ void HewnEditorPlugin::_layout_toolbar() {
 				dock->extrude_even->set_visible(kind->get_selected() == EX_NORMALS);
 				dock->extrude_flip->set_visible(mode != MODE_VERTEX);
 			}
-			dock->cutter_bar->set_visible((ex || at == TOOLCOL_CUTTER) && !vpaint && !dock->toolbar_folded && show_header);
+			dock->cutter_bar->set_visible((ex || ins || bev || at == TOOLCOL_CUTTER) && !vpaint && !dock->toolbar_folded && show_header);
 		}
 	}
 	if (dock->mesh_menu) {

@@ -63,9 +63,28 @@ bool HewnEditorPlugin::_extrude_arrow(Camera3D *cam, Vector2 pos, Control *overl
 	return hit;
 }
 
-bool HewnEditorPlugin::_begin_extrude_drag(Camera3D *cam) {
+bool HewnEditorPlugin::_width_handle(Camera3D *cam, Vector2 pos, Control *overlay) {
 	HewnMesh3D *n = get_edited();
-	if (!n || press_alt || !_extrude_frame(drag_pivot, drag_axis_dir)) return false;
+	if (!n) return false;
+	const auto verts = _selected_verts();
+	if (verts.empty()) return false;
+	Vector3 center;
+	for (int v : verts) center += n->get_data().pos[v];
+	center = n->get_global_transform().xform(center / (float)verts.size());
+	if (cam->is_position_behind(center)) return false;
+	const Vector2 origin = cam->unproject_position(center);
+	const float scale = EditorInterface::get_singleton()->get_editor_scale();
+	const float radius = 32 * scale;
+	const bool hit = std::abs(pos.distance_to(origin) - radius) < 6 * scale;
+	if (overlay) {
+		overlay->draw_arc(origin, radius, 0, Math::TAU, 64, hit ? Color(1, 1, 1) : Color(1, 0.72, 0.2), 3 * scale, true);
+	}
+	return hit;
+}
+
+bool HewnEditorPlugin::_selection_drag_hit(Camera3D *cam) {
+	HewnMesh3D *n = get_edited();
+	if (!n || press_alt) return false;
 	if (drag_axis < 0) {
 		if (press_shift || press_ctrl) return false;
 		int v, f;
@@ -75,6 +94,12 @@ bool HewnEditorPlugin::_begin_extrude_drag(Camera3D *cam) {
 		auto selected = [](const auto &list, auto value) { return std::find(list.begin(), list.end(), value) != list.end(); };
 		if (!(mode == MODE_FACE ? selected(s.faces, f) : mode == MODE_EDGE ? selected(s.edges, e) : selected(s.verts, v))) return false;
 	}
+	return true;
+}
+
+bool HewnEditorPlugin::_begin_extrude_drag(Camera3D *cam) {
+	HewnMesh3D *n = get_edited();
+	if (!_selection_drag_hit(cam) || !_extrude_frame(drag_pivot, drag_axis_dir)) return false;
 	drag_extrude_kind = dock->extrude_kind->get_selected();
 	extrude_even = dock->extrude_even->is_pressed();
 	extrude_flip = mode != MODE_VERTEX && dock->extrude_flip->is_pressed();

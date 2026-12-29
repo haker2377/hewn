@@ -47,7 +47,7 @@ bool HewnEditorPlugin::tool_shown(int p_tool) const {
 	if (mode == MODE_OBJECT || !get_edited()) {
 		return p_tool == TOOLCOL_SELECT || p_tool == TOOLCOL_SEL_CIRCLE || p_tool == TOOLCOL_CURSOR || p_tool == TOOLCOL_RULER || p_tool == TOOLCOL_CLIP; // (the circle: objects too)
 	}
-	return true;
+	return p_tool != TOOLCOL_INSET || mode == MODE_FACE;
 }
 
 int HewnEditorPlugin::active_tool() const {
@@ -72,8 +72,8 @@ int HewnEditorPlugin::active_tool() const {
 	if (hc_edit && hc_draw && _hc()) {
 		return TOOLCOL_CURVE_DRAW;
 	}
-	if (extrude_tool && modal == MODAL_NONE && mode != MODE_OBJECT && !vpaint) {
-		return TOOLCOL_EXTRUDE;
+	if (edit_tool != TOOLCOL_SELECT && (modal == MODAL_NONE || (width_drag && (modal == MODAL_BEVEL || modal == MODAL_INSET))) && tool_shown(edit_tool)) {
+		return edit_tool;
 	}
 	if (modal == MODAL_NONE && (mode != MODE_OBJECT || select_kind == 1) && select_kind > 0) {
 		return select_kind == 1 ? TOOLCOL_SEL_CIRCLE : TOOLCOL_SEL_LASSO; // (the circle: objects too)
@@ -134,8 +134,8 @@ void HewnEditorPlugin::select_tool(int p_tool) {
 	if (drag == DRAG_EXTRUDE) {
 		_finish_extrude_drag(false);
 	}
-	extrude_tool = p_tool == TOOLCOL_EXTRUDE;
-	if (extrude_tool) {
+	edit_tool = (p_tool == TOOLCOL_EXTRUDE || p_tool == TOOLCOL_INSET || p_tool == TOOLCOL_BEVEL) ? p_tool : TOOLCOL_SELECT;
+	if (edit_tool != TOOLCOL_SELECT) {
 		select_kind = 0;
 	}
 	if (p_tool == TOOLCOL_CURVE_DRAW) {
