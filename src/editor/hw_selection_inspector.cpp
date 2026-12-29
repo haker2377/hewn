@@ -49,7 +49,7 @@ class HewnSelectionPanel : public VBoxContainer {
 	EditorProperty *position = nullptr;
 	Vector3 selection_center;
 	bool axis_dragging = false;
-	HewnDragField *vcrease = nullptr, *ecrease = nullptr, *bevel = nullptr, *group = nullptr;
+	HewnDragField *vcrease = nullptr, *ecrease = nullptr, *bevel = nullptr;
 	CheckBox *seam = nullptr, *sharp = nullptr, *smooth = nullptr, *two_sided = nullptr;
 	ColorPickerButton *color = nullptr;
 	Label *color_label = nullptr;
@@ -172,7 +172,7 @@ class HewnSelectionPanel : public VBoxContainer {
 	}
 	HewnDragField *number(GridContainer *g, const String &key) {
 		auto *f = memnew(HewnDragField);
-		f->setup(0, key == "fsmooth" ? 1e6 : 1, 0.01, key == "fsmooth", 0);
+		f->setup(0, 1, 0.01, false, 0);
 		field(g, f, key);
 		f->connect("value_changed", callable_mp(this, &HewnSelectionPanel::set_number).bind(key));
 		return f;
@@ -243,8 +243,6 @@ class HewnSelectionPanel : public VBoxContainer {
 		materials->add_child(material);
 		smooth = flag(faces, "Shade Smooth", "smooth");
 		two_sided = flag(faces, "Double Sided", "fdouble");
-		label(faces, "Smoothing Group");
-		group = number(faces, "fsmooth");
 		auto *more = memnew(Button);
 		more->set_name("SelectionDetails");
 		more->set_text(T("More Details"));
@@ -322,7 +320,7 @@ class HewnSelectionPanel : public VBoxContainer {
 	void update_faces(HewnMesh3D *node) {
 		const auto &mesh = node->get_data();
 		Common<bool> shading, sides;
-		Common<int> groups, indices;
+		Common<int> indices;
 		for (int id : node->selection.faces) {
 			if (id < 0 || id >= (int)mesh.faces.size()) {
 				continue;
@@ -330,12 +328,10 @@ class HewnSelectionPanel : public VBoxContainer {
 			const auto &face = mesh.faces[id];
 			shading.add(face.smooth != 0);
 			sides.add(face.double_sided);
-			groups.add(face.smooth);
 			indices.add(face.material);
 		}
 		show_flag(smooth, shading);
 		show_flag(two_sided, sides);
-		show_number(group, groups.value, groups.mixed);
 		const auto mats = node->get_materials();
 		slots->clear();
 		for (int i = 0; i < MAX(indices.value + 1, (int)mats.size()); i++) {

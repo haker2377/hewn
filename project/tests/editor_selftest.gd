@@ -406,9 +406,10 @@ func _test_selection_panel(scene: Node) -> void:
 	if panel and panel.is_visible_in_tree():
 		var header := panel.find_child("SelectionHeader", true, false) as Button
 		var double_sided := panel.find_child("Selection_fdouble", true, false) as CheckBox
-		var group := panel.find_child("Selection_fsmooth", true, false) as LineEdit
+		var smoothing := panel.find_child("Selection_smooth", true, false) as CheckBox
+		check(panel.find_child("Selection_fsmooth", true, false) == null, "selection panel: group number only in details")
 		var material := panel.find_child("Selection_fmat", true, false) as OptionButton
-		check(double_sided != null and not double_sided.text.is_empty() and group.text.is_empty() and material.selected == -1, "selection panel: mixed face properties")
+		check(double_sided != null and not double_sided.text.is_empty() and not smoothing.text.is_empty() and material.selected == -1, "selection panel: mixed face properties")
 		double_sided.button_pressed = true
 		await frames(5)
 		check(mesh.is_face_double_sided(0) and mesh.is_face_double_sided(1), "selection panel: both faces")
@@ -416,20 +417,14 @@ func _test_selection_panel(scene: Node) -> void:
 		check(not mesh.is_face_double_sided(0) and mesh.is_face_double_sided(1), "selection panel: undo")
 		await frames(6)
 		panel = inspector.find_child("HewnSelection", true, false)
-		group = panel.find_child("Selection_fsmooth", true, false)
-		group.text = "3"
-		group.text_submitted.emit(group.text)
+		smoothing = panel.find_child("Selection_smooth", true, false)
+		smoothing.button_pressed = true
 		await frames(6)
-		check(mesh.get_face_smoothing(0) == 3 and mesh.get_face_smoothing(1) == 3, "selection panel: set mixed group to first value")
-		var smoothing := panel.find_child("Selection_smooth", true, false) as CheckBox
+		check(mesh.get_face_smoothing(0) > 0 and mesh.get_face_smoothing(0) == mesh.get_face_smoothing(1), "selection panel: smooth mixed faces")
+		smoothing = inspector.find_child("Selection_smooth", true, false)
 		smoothing.button_pressed = false
 		await frames(6)
 		check(mesh.get_face_smoothing(0) == 0 and mesh.get_face_smoothing(1) == 0, "selection panel: flat shading")
-		panel = inspector.find_child("HewnSelection", true, false)
-		# Once the cursor is captured only relative motion advances.
-		group = panel.find_child("Selection_fsmooth", true, false)
-		await field_drag(group, 400.0, true)
-		check(mesh.get_face_smoothing(0) == 40 and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "selection panel: continuous drag")
 		panel = inspector.find_child("HewnSelection", true, false)
 		material = panel.find_child("Selection_fmat", true, false)
 		material.item_selected.emit(1)
@@ -459,6 +454,10 @@ func _test_selection_panel(scene: Node) -> void:
 		await frames(5)
 		var attrs := mesh.get_edge_attributes(first[1], first[2])
 		check(attrs.seam and is_equal_approx(attrs.crease, 0.75), "selection panel: edge attributes")
+		# Once the cursor is captured only relative motion advances.
+		crease = inspector.find_child("Selection_ecrease", true, false)
+		await field_drag(crease, -400.0, true)
+		check(mesh.get_edge_attributes(first[1], first[2]).crease < 0.75 and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "selection panel: continuous drag")
 		await key(KEY_1)
 		mesh.select_vertices([first[0],first[1]])
 		await frames(9)
