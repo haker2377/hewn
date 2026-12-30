@@ -46,6 +46,37 @@ namespace {
 
 const float EPS_UV = 1e-5f;
 
+// Keep packing errors in the fixed title. A bottom-panel toast covers the spin buttons.
+void pack_status(PanelContainer *panel, bool fits) {
+	auto *title = panel->get_node<Label>("Body/Title");
+	title->set_text(fits ? T("Pack Islands") : T("Islands do not fit"));
+	title->set_tooltip_text(fits ? String() : T("Islands do not fit. Reduce margin or density."));
+	if (fits) title->remove_theme_color_override("font_color");
+	else title->add_theme_color_override("font_color", title->get_theme_color("warning_color", "Editor"));
+}
+
+void uv_number_key(const Ref<InputEvent> &event, LineEdit *edit) {
+	Ref<InputEventKey> key = event;
+	if (key.is_null() || !key->is_pressed() || !edit->is_editable() || key->is_ctrl_pressed() ||
+			key->is_meta_pressed() || key->is_alt_pressed() || key->is_shift_pressed()) return;
+	const Key code = key_code(key);
+	if (code != KEY_UP && code != KEY_DOWN) return;
+	edit->accept_event();
+	if (auto *step = Object::cast_to<HewnDragField>(edit)) {
+		double value = step->get_value();
+		double typed;
+		if (HewnDragField::eval_expression(edit->get_text(), typed)) value = typed;
+		step->set_value(value * (code == KEY_UP ? 2 : 0.5));
+	} else if (auto *box = Object::cast_to<SpinBox>(edit->get_parent())) {
+		double value = box->get_value();
+		double typed;
+		if (edit->has_focus() && HewnDragField::eval_expression(edit->get_text(), typed)) value = typed;
+		const double increment = box->get_step();
+		box->set_value(value + (code == KEY_UP ? increment : -increment));
+	}
+	edit->select_all();
+}
+
 uint64_t loop_key(int f, int i) {
 	return ((uint64_t)(uint32_t)f << 32) | (uint32_t)i;
 }
@@ -104,6 +135,13 @@ std::vector<Vector2> convex_hull(std::vector<Vector2> p) {
 }
 
 } // namespace
+
+SpinBox *godot::uv_spin_box() {
+	auto *box = memnew(SpinBox);
+	auto *edit = box->get_line_edit();
+	edit->connect("gui_input", callable_mp_static(&uv_number_key).bind(edit));
+	return box;
+}
 
 void HewnUVCanvas::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_restore_uv_selection", "mesh_id", "uv_channel", "loops"), &HewnUVCanvas::_restore_uv_selection);
@@ -987,9 +1025,9 @@ void HewnUVCanvas::_pack(bool p_pack) {
 		}
 		if (!hewn::unwrap::place(islands, layout, locked, cfg)) {
 			plugin->cancel_edit();
-			if (auto t = EditorInterface::get_singleton()->get_editor_toaster()) t->push_toast(T("Islands do not fit. Reduce margin or density."));
 			// A smaller texture can make the previous settings impossible. Allow a retry without undoing unrelated work.
 			_show_pack_panel();
+			pack_status(pack_panel, false);
 			pack_panel->set_meta("pending", true);
 			return;
 		}
@@ -1001,6 +1039,7 @@ void HewnUVCanvas::_pack(bool p_pack) {
 	if (p_pack) {
 		frame_all();
 		_show_pack_panel();
+		pack_status(pack_panel, true);
 		pack_panel->set_meta("pending", false);
 	}
 	queue_redraw();
@@ -1101,6 +1140,7 @@ void HewnUVCanvas::build_header(Control *p_parent) {
 	h->add_child(snap_button);
 	uv_step = memnew(HewnDragField);
 	uv_step->set_name("UVSnapStep");
+	uv_step->connect("gui_input", callable_mp_static(&uv_number_key).bind(uv_step));
 	uv_step->show_fraction = true;
 	uv_step->setup(1.0 / 65536, 1024, 0.0001, false, 1.0 / 16);
 	uv_step->set_flat(true);
@@ -1172,7 +1212,7 @@ void HewnUVCanvas::_open_resolution(Button *anchor) {
 			auto label = memnew(Label);
 			label->set_text(T(name));
 			grid->add_child(label);
-			auto field = memnew(SpinBox);
+			auto field = uv_spin_box();
 			field->set_name("UVResolution" + name);
 			field->set_min(1);
 			field->set_max(65536);
@@ -1559,14 +1599,20 @@ void HewnUVCanvas::_show_pack_panel() {
 		if (sb.is_valid()) {
 			pack_panel->add_theme_stylebox_override("panel", sb);
 		}
-		VBoxContainer *v = memnew(VBoxContainer);
+		auto *body = memnew(VBoxContainer);
+		body->set_name("Body");
+		pack_panel->add_child(body);
+		auto *title = memnew(Label);
+		title->set_name("Title");
+		title->set_text("Pack Islands");
+		title->set_clip_text(true);
+		title->set_mouse_filter(Control::MOUSE_FILTER_PASS);
+		body->add_child(title);
 		auto scroll = memnew(ScrollContainer);
 		scroll->set_name("Scroll");
-		pack_panel->add_child(scroll);
+		body->add_child(scroll);
+		auto *v = memnew(VBoxContainer);
 		scroll->add_child(v);
-		Label *t = memnew(Label);
-		t->set_text("Pack Islands");
-		v->add_child(t);
 		GridContainer *g = memnew(GridContainer);
 		g->set_columns(2);
 		v->add_child(g);
@@ -1589,7 +1635,7 @@ void HewnUVCanvas::_show_pack_panel() {
 		pack_quarter_check->set_name("UVPackQuarter");
 		pack_contour_check = toggle("Pack by Shape");
 		pack_contour_check->set_name("UVPackContour");
-		pack_quality_field = memnew(SpinBox);
+		pack_quality_field = uv_spin_box();
 		pack_quality_field->set_name("UVPackQuality");
 		pack_quality_field->set_min(1);
 		pack_quality_field->set_max(3);
@@ -1613,7 +1659,7 @@ void HewnUVCanvas::_show_pack_panel() {
 		density_check->set_tooltip_text("At this pixel density (the texture's pixels per meter of the faces) instead of filling the square");
 		density_check->connect("toggled", callable_mp(this, &HewnUVCanvas::_on_pack_toggle));
 		row("Pixel Density", density_check);
-		density_field = memnew(SpinBox);
+		density_field = uv_spin_box();
 		density_field->set_name("UVPackPixels");
 		density_field->set_min(1);
 		density_field->set_max(65536);
@@ -1622,7 +1668,7 @@ void HewnUVCanvas::_show_pack_panel() {
 		density_field->set_custom_minimum_size(Vector2(110, 0) * EditorInterface::get_singleton()->get_editor_scale());
 		density_field->connect("value_changed", callable_mp(this, &HewnUVCanvas::_on_pack_option));
 		row("", density_field);
-		pack_margin_field = memnew(SpinBox);
+		pack_margin_field = uv_spin_box();
 		pack_margin_field->set_name("UVPackMargin");
 		pack_margin_field->set_min(0);
 		pack_margin_field->set_max(0.25);
@@ -1651,10 +1697,12 @@ void HewnUVCanvas::_show_pack_panel() {
 	pack_margin_field->set_value_no_signal(pack_pixels ? pack_pixel_margin : pack_margin);
 	pack_margin_field->set_block_signals(false);
 	pack_panel->set_meta("canvas_size",get_size());
-	auto scroll = pack_panel->get_node<ScrollContainer>("Scroll");
+	auto *body = pack_panel->get_node<VBoxContainer>("Body");
+	auto *scroll = body->get_node<ScrollContainer>("Scroll");
+	const float heading = body->get_node<Label>("Title")->get_combined_minimum_size().y + body->get_theme_constant("separation");
 	Vector2 content = Object::cast_to<Control>(scroll->get_child(0))->get_combined_minimum_size();
 	float reserved = 32 * EditorInterface::get_singleton()->get_editor_scale();
-	scroll->set_custom_minimum_size(Vector2(MIN(content.x+reserved, MAX(180.f,get_size().x-reserved)),MIN(content.y,MAX(100.f,get_size().y-reserved))));
+	scroll->set_custom_minimum_size(Vector2(MIN(content.x+reserved, MAX(180.f,get_size().x-reserved)),MIN(content.y,MAX(80.f,get_size().y-reserved-heading))));
 	pack_panel->reset_size();
 	pack_panel->set_position(Vector2(8, MAX(0.f,get_size().y - pack_panel->get_combined_minimum_size().y - 8)));
 	pack_panel->show();

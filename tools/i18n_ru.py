@@ -2688,6 +2688,7 @@ RU = {
     "Use Pack Islands Settings": "Использовать настройки упаковки",
     "Margin in Pixels": "Отступ в пикселях",
     "Unwrap failed. Check seams, pins and packing settings.": "Не удалось развернуть UV. Проверьте швы, закрепления и параметры упаковки.",
+    "Islands do not fit": "Острова не помещаются",
     "Islands do not fit. Reduce margin or density.": "Острова не помещаются. Уменьшите отступ или плотность.",
     "Smart UV Project": "Умная проекция UV",
     "Lightmap Pack": "Развернуть для карты освещения",

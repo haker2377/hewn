@@ -5,6 +5,8 @@
 #include <godot_cpp/classes/editor_toaster.hpp>
 
 namespace godot {
+SpinBox *uv_spin_box();
+
 inline bool atlas_op(const String &op) {
 	return op == "auto_unwrap" || op == "smart_project" || op == "unwrap_angle" || op == "unwrap_conformal" || op == "unwrap_minstretch";
 }

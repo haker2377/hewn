@@ -1020,11 +1020,21 @@ func _test_uv_atlas(scene: Node) -> void:
 	await uv_key.call(KEY_P, true)
 	inspect_uv.call("automatic resolution restored")
 	var before_rejection := mesh.get_face_uvs(0)
+	for code in [KEY_UP, KEY_DOWN]:
+		var arrow := InputEventKey.new()
+		arrow.pressed = true
+		arrow.physical_keycode = code
+		ppm.get_line_edit().gui_input.emit(arrow)
+		await frames(2)
+		check(ppm.value == (17 if code == KEY_UP else 16), "atlas: density arrow changes one step")
 	ppm.value = 1024
 	await frames(2)
 	check(mesh.get_face_uvs(0) == before_rejection, "atlas: excess density preserves previous pack")
+	var heading := panel.get_node("Body/Title") as Label
+	check(heading.text == "Islands do not fit", "atlas: invalid density warning stays inside the panel")
 	ppm.value = 16
 	await frames(2)
+	check(heading.text == "Pack Islands", "atlas: density warning clears when islands fit")
 	quarter.button_pressed = true
 	await frames(2)
 	inspect_uv.call("quarter turns")

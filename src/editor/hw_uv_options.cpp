@@ -116,7 +116,7 @@ void HewnUVCanvas::_unwrap_options(const String &op) {
 		grid->add_child(l);
 		Variant value = plugin->op_param(target, key);
 		if (max > 0) {
-			auto field = memnew(SpinBox);
+			auto field = uv_spin_box();
 			field->set_name(key);
 			field->set_min(min);
 			field->set_max(max);
