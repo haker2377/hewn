@@ -345,6 +345,7 @@ private:
 	bool pack_contour = false, pack_quarter = false, pack_pixels = false;
 	int pack_quality = 3;
 	bool pack_has_pins = false;
+	Label *pack_quality_label = nullptr, *pack_density_spacer = nullptr;
 	float pack_pixel_margin = 4;
 	void _pin(bool p_on);
 	void _live_unwrap(HewnMesh3D *n);

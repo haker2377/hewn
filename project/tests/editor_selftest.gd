@@ -976,16 +976,22 @@ func _test_uv_atlas(scene: Node) -> void:
 	var quality := panel.find_child("UVPackQuality", true, false) as SpinBox
 	check(quality.value == 3, "UV packing defaults to quality 3")
 	var contour := panel.find_child("UVPackContour", true, false) as CheckBox
-	check(ppm.editable and quality.editable, "atlas: density and quality are editable before enabling their modes")
+	check(not ppm.visible and not quality.visible, "atlas: unused packing fields start hidden")
+	contour.button_pressed = true
+	check(quality.visible and quality.editable, "atlas: shape packing shows quality")
 	quality.value = 2
-	check(contour.button_pressed, "atlas: editing quality enables shape packing")
+	contour.button_pressed = false
+	check(not quality.visible, "atlas: shelf packing hides quality")
+	contour.button_pressed = true
+	check(quality.value == 2, "atlas: quality survives hiding")
 	quality.value = 3
 	contour.button_pressed = false
-	ppm.value = 16
-	check(density.button_pressed and not contour.button_pressed, "atlas: editing density enables only fixed density")
-	density.button_pressed = false
-	check(ppm.editable and not density.button_pressed, "atlas: disabling density keeps its field editable")
 	density.button_pressed = true
+	ppm.value = 16
+	density.button_pressed = false
+	check(not ppm.visible, "atlas: automatic density hides the number")
+	density.button_pressed = true
+	check(ppm.visible and ppm.editable and ppm.value == 16, "atlas: density survives hiding")
 	align.button_pressed = true
 	await frames(3)
 	var inspect_uv := func(stage: String):
@@ -1046,6 +1052,7 @@ func _test_uv_atlas(scene: Node) -> void:
 	check(heading.text == "Pack Islands", "atlas: density warning clears when islands fit")
 	quarter.button_pressed = true
 	await frames(2)
+	check(quality.visible, "atlas: quarter turns show quality")
 	inspect_uv.call("quarter turns")
 	await uv_key.call(KEY_P, true)
 	inspect_uv.call("repeat pack")
