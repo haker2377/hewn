@@ -1019,6 +1019,7 @@ void HewnUVCanvas::_pack(bool p_pack) {
 		}
 	}
 	if (p_pack) {
+		pack_has_pins = !locked.empty();
 		islands.insert(islands.end(), obstacles.begin(), obstacles.end());
 		for (int f : locked) {
 			for (int i = 0; i < m.faces[f].size(); ++i) layout[f].push_back(_loop_uv(n, f, i));
@@ -1640,6 +1641,7 @@ void HewnUVCanvas::_show_pack_panel() {
 		pack_quality_field->set_min(1);
 		pack_quality_field->set_max(3);
 		pack_quality_field->set_step(1);
+		pack_quality_field->set_tooltip_text("Changing quality enables Pack by Shape when needed.");
 		pack_quality_field->connect("value_changed",callable_mp(this,&HewnUVCanvas::_on_pack_option));
 		row("Packing Quality",pack_quality_field);
 		pack_resolution = memnew(Button);
@@ -1665,6 +1667,7 @@ void HewnUVCanvas::_show_pack_panel() {
 		density_field->set_max(65536);
 		density_field->set_step(1);
 		density_field->set_suffix("px/m");
+		density_field->set_tooltip_text("Changing this value enables fixed pixel density.");
 		density_field->set_custom_minimum_size(Vector2(110, 0) * EditorInterface::get_singleton()->get_editor_scale());
 		density_field->connect("value_changed", callable_mp(this, &HewnUVCanvas::_on_pack_option));
 		row("", density_field);
@@ -1683,12 +1686,10 @@ void HewnUVCanvas::_show_pack_panel() {
 	pack_scale_check->set_pressed_no_signal(pack_scale);
 	density_check->set_pressed_no_signal(pack_density_on);
 	density_field->set_value_no_signal(pack_density);
-	density_field->set_editable(pack_density_on);
 	pack_quarter_check->set_pressed_no_signal(pack_quarter);
 	pack_quarter_check->set_disabled(!pack_rotate);
 	pack_contour_check->set_pressed_no_signal(pack_contour);
 	pack_quality_field->set_value_no_signal(pack_quality);
-	pack_quality_field->set_editable(pack_contour || (pack_quarter && pack_rotate));
 	pack_snap_check->set_pressed_no_signal(pack_snap);
 	pack_pixels_check->set_pressed_no_signal(pack_pixels);
 	pack_margin_field->set_block_signals(true);
@@ -1723,6 +1724,14 @@ void HewnUVCanvas::_on_pack_option(double p_unused) {
 	}
 	pack_rotate = pack_rotate_check->is_pressed();
 	pack_scale = pack_scale_check->is_pressed();
+	// Only editing a number opts into its mode. Keep explicit checkbox changes independent.
+	if (density_field->get_value() != pack_density) {
+		density_check->set_pressed_no_signal(true);
+	}
+	if (pack_quality_field->get_value() != pack_quality && !pack_has_pins &&
+			!(pack_rotate && pack_quarter_check->is_pressed())) {
+		pack_contour_check->set_pressed_no_signal(true);
+	}
 	pack_density_on = density_check->is_pressed();
 	pack_density = MAX(1.0f, (float)density_field->get_value());
 	pack_quarter = pack_quarter_check->is_pressed();

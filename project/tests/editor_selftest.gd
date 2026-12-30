@@ -975,7 +975,16 @@ func _test_uv_atlas(scene: Node) -> void:
 	var original_ppm := ppm.value
 	var quality := panel.find_child("UVPackQuality", true, false) as SpinBox
 	check(quality.value == 3, "UV packing defaults to quality 3")
+	var contour := panel.find_child("UVPackContour", true, false) as CheckBox
+	check(ppm.editable and quality.editable, "atlas: density and quality are editable before enabling their modes")
+	quality.value = 2
+	check(contour.button_pressed, "atlas: editing quality enables shape packing")
+	quality.value = 3
+	contour.button_pressed = false
 	ppm.value = 16
+	check(density.button_pressed and not contour.button_pressed, "atlas: editing density enables only fixed density")
+	density.button_pressed = false
+	check(ppm.editable and not density.button_pressed, "atlas: disabling density keeps its field editable")
 	density.button_pressed = true
 	align.button_pressed = true
 	await frames(3)
@@ -1102,8 +1111,8 @@ func _test_uv_atlas(scene: Node) -> void:
 	magnet.button_pressed = enabled
 	await uv_key.call(KEY_P, true)
 	align.button_pressed = false
-	density.button_pressed = false
 	ppm.value = original_ppm
+	density.button_pressed = false
 	channel.item_selected.emit(0)
 	await key(KEY_TAB)
 	EditorInterface.get_selection().clear()

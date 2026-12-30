@@ -2677,6 +2677,8 @@ RU = {
     "Pin  P": "Закрепить  P",
     "Unpin  Alt+P": "Открепить  Alt+P",
     "Live Unwrap": "Развёртка при перемещении",
+    "Changing quality enables Pack by Shape when needed.": "При изменении качества при необходимости включается упаковка по контуру.",
+    "Changing this value enables fixed pixel density.": "Изменение значения включает фиксированную плотность пикселей.",
     "Quarter Turns Only": "Повороты только на 90°",
     "Pack by Shape": "Упаковка по контуру",
     "Packing Quality": "Качество упаковки",
